@@ -43,6 +43,23 @@ class SearchLimits:
     move_overhead_ms: float = 0.0
     max_depth: int = 0
 
+    @property
+    def has_time_control(self) -> bool:
+        """Whether any clock or movetime limit is active."""
+        return self.movetime_ms > 0.0 or self.wtime_ms > 0.0 or self.btime_ms > 0.0
+
+    @property
+    def time_dependent(self) -> bool:
+        """Whether the result can depend on wall-clock timing."""
+        return not self.infinite and self.has_time_control
+
+    def effective_depth(self, default: int) -> int:
+        """The depth cap from the limits, falling back to ``default``."""
+        for candidate in (self.max_depth, self.depth, default):
+            if candidate > 0:
+                return min(candidate, 100)
+        return 1
+
     def budget_ms(self, color: Color, *, elapsed_ms: float = 0.0) -> float:
         """Time the side ``color`` may spend, in milliseconds."""
         if self.infinite:

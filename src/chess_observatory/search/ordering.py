@@ -20,11 +20,17 @@ from chess_observatory.core.position import BoardView
 def _mvv_lva_score(position: BoardView, move: int) -> float:
     """MVV-LVA: most valuable victim first, least valuable attacker first."""
     score = 0.0
-    if move_flags(move) & MoveFlags.CAPTURE:
+    flags = move_flags(move)
+    if flags & MoveFlags.CAPTURE:
         victim = position.piece_at(move_to(move))
-        if victim != 0:
+        if flags & MoveFlags.EN_PASSANT:
+            victim_value = float(PIECE_VALUES[PieceType.PAWN])
+        elif victim != 0:
+            victim_value = float(PIECE_VALUES[type_of(victim)])
+        else:
+            victim_value = 0.0
+        if victim_value > 0.0:
             attacker = position.piece_at(move_from(move))
-            victim_value = PIECE_VALUES[type_of(victim)]
             attacker_value = PIECE_VALUES[type_of(attacker)] if attacker else 0.0
             score = victim_value - attacker_value / 10.0
     if move_is_promotion(move):
@@ -44,14 +50,13 @@ def score_move(
 ) -> float:
     """Heuristic score for a move; higher is searched first."""
     score: float = 0.0
-    if see_order_bonus > 0.0 and see_ge(position, move):
+    if see_order_bonus > 0.0 and move_flags(move) & MoveFlags.CAPTURE and see_ge(position, move):
         score += see_order_bonus
     if tt_move is not None and same_move(tt_move, move):
         score += 1_000_000.0
     score += _mvv_lva_score(position, move)
-    origin = int(move_from(move))
     for killer in killers:
-        if int(killer) == origin:
+        if same_move(killer, move):
             score += 900.0
             break
     if history:

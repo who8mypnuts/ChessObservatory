@@ -12,9 +12,10 @@ and §7.6; later phases add their own knobs through the same interface.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
+from math import isfinite
 
 
 class ParamType(StrEnum):
@@ -58,7 +59,13 @@ class Param:
     doc: str = ""
 
     def validate(self, value: float) -> float:
-        """Return the value when it is within range, else raise ``ValueError``."""
+        """Return the value when it matches the type and range, else raise."""
+        if not isfinite(value):
+            raise ValueError(f"{self.name}: {value} is not a finite number")
+        if self.type is ParamType.INT and not float(value).is_integer():
+            raise ValueError(f"{self.name}: {value} is not an integer")
+        if self.type is ParamType.BOOL and value not in (0.0, 1.0):
+            raise ValueError(f"{self.name}: {value} is not a boolean")
         if self.min is not None and value < self.min:
             raise ValueError(f"{self.name}: {value} is below the minimum {self.min}")
         if self.max is not None and value > self.max:
@@ -73,6 +80,38 @@ class Param:
         if self.max is not None and clamped > self.max:
             clamped = self.max
         return clamped
+
+
+_BOOL_VALUES = {
+    "true": 1.0,
+    "yes": 1.0,
+    "on": 1.0,
+    "1": 1.0,
+    "false": 0.0,
+    "no": 0.0,
+    "off": 0.0,
+    "0": 0.0,
+}
+
+
+def parse_param_value(param: Param, text: str) -> float:
+    """Parse and validate a textual CLI/UCI value for ``param``."""
+    raw = text.strip()
+    if param.type is ParamType.BOOL:
+        try:
+            value = _BOOL_VALUES[raw.lower()]
+        except KeyError:
+            raise ValueError(
+                f"{param.name}: expected a boolean (true/false), got {text!r}"
+            ) from None
+    else:
+        try:
+            value = float(raw)
+        except ValueError:
+            raise ValueError(f"{param.name}: expected a number, got {text!r}") from None
+        if param.type is ParamType.INT and not value.is_integer():
+            raise ValueError(f"{param.name}: expected an integer, got {text!r}")
+    return param.validate(value)
 
 
 class ParamRegistry:
@@ -120,13 +159,34 @@ class ParamRegistry:
 
     @classmethod
     def from_dict(cls, values: dict[str, float]) -> ParamRegistry:
-        """Rebuild a registry from :meth:`to_dict` output."""
-        return cls({name: Param(name, default=value) for name, value in values.items()})
+        """Rebuild a registry from :meth:`to_dict` output, preserving metadata.
+
+        Known parameters keep their declared type, range, tier and docs; only
+        the default is replaced. Unknown names (custom registries) are accepted
+        as bare parameters so the payload stays forward-compatible.
+        """
+        params = dict(DEFAULT_PARAMS)
+        for name, value in values.items():
+            param = params.get(name)
+            if param is None:
+                params[name] = Param(name, default=value)
+            else:
+                params[name] = replace(param, default=param.validate(value))
+        return cls(params)
+
+    def with_values(self, values: Mapping[str, float]) -> ParamRegistry:
+        """Return a registry with validated overrides applied to parameter defaults."""
+        params = dict(self._params)
+        for name, value in values.items():
+            param = self.get_param(name)
+            params[name] = replace(param, default=param.validate(value))
+        return ParamRegistry(params)
 
     def render_markdown(self) -> str:
         """Render the generated ``docs/search.md`` body from the registry."""
 
         def fmt(value: float | None) -> str:
+            """Render a numeric bound for the Markdown table, or ``-`` if unset."""
             if value is None:
                 return "-"
             number = float(value)
@@ -136,7 +196,7 @@ class ParamRegistry:
         lines = [
             "# Search",
             "",
-            "> **Status:** generated from the parameter registry; regenerate rather than edit.",
+            "> **Status:** generated from the parameter registry and presets; regenerate rather than edit.",
             "",
             'The promise is "how long to examine, and how" — so search is a',
             "first-class, inspectable subsystem, not a settings dialog",
@@ -153,6 +213,23 @@ class ParamRegistry:
                 f"| `{param.name}` | {param.type.value} | {default} | {fmt(param.min)} | "
                 f"{fmt(param.max)} | {fmt(param.step)} | {param.tier.value} | {param.determinism.value} | "
                 f"{param.restart_required} | {param.doc} |"
+            )
+
+        # Imported lazily: presets import this module, and docs generation runs
+        # only after both modules are fully loaded.
+        from chess_observatory.search.presets import PRESETS
+
+        lines += [
+            "",
+            "## Presets",
+            "",
+            "| Preset | Movetime (ms) | Max depth | Mode |",
+            "|--------|---------------|-----------|------|",
+        ]
+        for preset in PRESETS.values():
+            movetime = "none" if preset.movetime_ms <= 0.0 else fmt(preset.movetime_ms)
+            lines.append(
+                f"| `{preset.name}` | {movetime} | {preset.max_depth} | `{preset.mode.value}` |"
             )
         lines += [
             "",
@@ -183,7 +260,7 @@ DEFAULT_PARAMS: dict[str, Param] = {
         max=100.0,
         step=1.0,
         tier=ParamTier.INTERMEDIATE,
-        doc="Maximum search depth before stopping; 0 means unlimited depth.",
+        doc="Maximum search depth (1-100); limits can only lower it.",
     ),
     "search.multipv": Param(
         "search.multipv",
@@ -221,5 +298,136 @@ DEFAULT_PARAMS: dict[str, Param] = {
         default=True,
         tier=ParamTier.BASIC,
         doc="Enable quiescence delta pruning (Basic tier, deterministic).",
+    ),
+    "search.qsearch_checks": Param(
+        "search.qsearch_checks",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.BASIC,
+        doc="Search quiet checks near the quiescence horizon so quiet mates are seen.",
+    ),
+    "search.pvs": Param(
+        "search.pvs",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Use principal-variation search with zero-window re-search.",
+    ),
+    "search.aspiration": Param(
+        "search.aspiration",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Search each deepening pass inside a narrow aspiration window.",
+    ),
+    "search.aspiration_delta": Param(
+        "search.aspiration_delta",
+        type=ParamType.FLOAT,
+        default=50.0,
+        min=10.0,
+        max=500.0,
+        step=10.0,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Initial aspiration half-window in centipawns.",
+    ),
+    "search.null_move": Param(
+        "search.null_move",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Use null-move pruning outside the principal variation.",
+    ),
+    "search.lmr": Param(
+        "search.lmr",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Late-move reductions for quiet moves after the first few.",
+    ),
+    "search.lmp": Param(
+        "search.lmp",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Late-move pruning of quiet moves at shallow depth.",
+    ),
+    "search.futility": Param(
+        "search.futility",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Futility pruning at depth one when far below alpha.",
+    ),
+    "search.razoring": Param(
+        "search.razoring",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.EXPERIMENTAL,
+        doc="Drop directly into quiescence when static evaluation is far below alpha.",
+    ),
+    "search.see_pruning": Param(
+        "search.see_pruning",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.EXPERIMENTAL,
+        doc="Prune losing captures at shallow depth using SEE.",
+    ),
+    "search.check_extension": Param(
+        "search.check_extension",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Extend the search by one ply when the side to move is in check.",
+    ),
+    "search.singular_extensions": Param(
+        "search.singular_extensions",
+        type=ParamType.BOOL,
+        default=False,
+        tier=ParamTier.EXPERIMENTAL,
+        doc="Reserved experimental singular-extension switch; disabled by default.",
+    ),
+    "search.mate_distance": Param(
+        "search.mate_distance",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.BASIC,
+        doc="Mate-distance pruning using the current ply.",
+    ),
+    "search.draw_detection": Param(
+        "search.draw_detection",
+        type=ParamType.BOOL,
+        default=True,
+        tier=ParamTier.BASIC,
+        doc="Detect repetition, the fifty-move rule and insufficient material.",
+    ),
+    "search.contempt": Param(
+        "search.contempt",
+        type=ParamType.FLOAT,
+        default=0.0,
+        min=-1000.0,
+        max=1000.0,
+        step=10.0,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Draw contempt in centipawns from the side-to-move perspective.",
+    ),
+    "search.soft_hard_ratio": Param(
+        "search.soft_hard_ratio",
+        type=ParamType.FLOAT,
+        default=0.75,
+        min=0.1,
+        max=1.0,
+        step=0.05,
+        tier=ParamTier.INTERMEDIATE,
+        doc="Fraction of the time budget spent before the soft stop.",
+    ),
+    "search.move_overhead_ms": Param(
+        "search.move_overhead_ms",
+        type=ParamType.FLOAT,
+        default=0.0,
+        min=0.0,
+        max=5000.0,
+        step=1.0,
+        tier=ParamTier.BASIC,
+        doc="Latency allowance added to the hard deadline.",
     ),
 }

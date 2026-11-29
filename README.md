@@ -7,9 +7,12 @@ works, not just who is winning. It pairs an inspectable analytical engine with a
 first-class federation of external UCI engines, and it never confuses a measured
 fact with a guess.
 
-> **Status: Phase 1 — rules core.** The application shell, CLI, configuration,
-> diagnostics and test/CI scaffolding are real and tested, and the bitboard rules
-> core now plays, edits, reads and writes chess. Search arrives in Phase 2; the
+> **Status: Phase 2 — the own engine.** The application shell, CLI,
+> configuration, diagnostics and test/CI scaffolding are real and tested; the
+> bitboard rules core plays, edits, reads and writes chess; and the first-party
+> engine searches with iterative deepening, PVS, a transposition table,
+> quiescence, mate-proof mode, deterministic parallel root splitting, six
+> presets, and a UCI server. External engine federation arrives in Phase 3; the
 > designed workspace and 20 themes in Phase 6. See the
 > [implementation plan](planning_docs/implementation_plan.md).
 
@@ -43,7 +46,13 @@ uv run chess-obs config show     # effective configuration and its source
 uv run chess-obs config path     # where the user config file lives
 uv run chess-obs version         # version and install location
 uv run chess-obs ui              # the Phase 0 window (Qt)
+uv run chess-obs search --preset balanced --fen startpos
+uv run chess-obs uci             # speak UCI on stdin/stdout
 ```
+
+Search parameters are a single registry: every knob appears in the CLI
+(`--param NAME=VALUE`), the UCI `setoption` list, the UI control metadata, and
+the generated [search documentation](docs/search.md).
 
 Configuration is layered: defaults → user TOML → environment → CLI, with
 per-value provenance. See the [user guide](docs/user/README.md).
@@ -71,13 +80,16 @@ python3 tools/check_docs.py          # links, ADR index, required docs
 ```
 
 The rules core has its own gates: a differential run against `python-chess` and
-a recorded performance baseline.
+a recorded performance baseline. The search gates cover a labelled tactical
+suite, mate proofs, determinism, and a 10k-position stress run.
 
 ```bash
 uv run python tools/differential.py --games 2000    # CI gate
 uv run python tools/differential.py --games 100000  # local gate, takes a while
 uv run python tools/bench_core.py                   # measure
 uv run python tools/bench_core.py --check           # compare with baseline.json
+uv run python tools/generate_tactical_suite.py --check
+uv run python tools/stress_search.py --positions 10000 --depth 6 --workers 10
 ```
 
 The Qt UI can be smoke-tested without a display:

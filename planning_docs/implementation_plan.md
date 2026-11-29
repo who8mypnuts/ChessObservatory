@@ -1355,6 +1355,20 @@ unit tests for loss/shape/seed logic; full training is never CI work.
 ### Phase 2 — The Own Engine (robust, tweakable)
 *12–16 days · Gate: mate suite solved; determinism proven; parameters fully wired*
 
+> **Status: complete (2026-11-29).** Evidence: the 300-position tactical suite
+> passes 300/300 in proof mode (`CHESS_OBS_TACTICAL_FULL=1`, 706 s) and the
+> deterministic generator reports `--check` clean; mates in 1–5 are proved at
+> the tight depth `2N−1`; node-deterministic results are identical in-process
+> and cross-process, and the parallel root merge is stable and carries registry
+> overrides; the 10k-position depth-6 stress gate is clean (10,000 positions,
+> 262,508,540 nodes, 7,493 s, 35,033 nps, zero failures); 434 unit tests pass;
+> `ruff`, `ruff format --check`, `mypy` strict and `tools/check_docs.py` are
+> clean; all 22 parameters appear in the CLI, UCI options, UI metadata and
+> generated `docs/search.md`; both the bucketed and array-backed transposition
+> tables are benchmarked. tzero's only remaining engine smell is the accepted
+> eight-argument `_node`; its two "missing import" findings are false positives
+> (`field`/`fields` are local names in `serialization.py` and `fen.py`).
+
 1. `params.py`: parameter registry with metadata (§7.1) + generated docs +
    round-trip tests.
 2. `limits.py`: `SearchLimits`, deadline propagation, soft/hard split, move

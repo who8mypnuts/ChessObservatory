@@ -217,6 +217,12 @@ tempCodeRunnerFile.py
 # Model artifacts are downloaded, checksum-verified, never committed (ADR-0017).
 models/
 
+# Local PGN corpora are user data, too large to commit.
+pgns/
+
+# tzero analysis cache (local tooling state).
+.tzero/
+
 # PyPI configuration file
 .pypirc
 

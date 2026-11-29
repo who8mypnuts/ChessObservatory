@@ -65,8 +65,7 @@ def test_promotion_scores_above_a_quiet_move() -> None:
 def test_killer_moves_score_first() -> None:
     board = Board(parse_fen(CAPTURE_POSITION))
     quiet = _move_with_tag(CAPTURE_POSITION, "e4e5")
-    killer_origin = int(quiet) & 0x3F
-    assert score_move(board, quiet, killers=(killer_origin,)) > score_move(board, quiet)
+    assert score_move(board, quiet, killers=(quiet,)) > score_move(board, quiet)
 
 
 def test_history_and_countermoves_adjust_the_score() -> None:

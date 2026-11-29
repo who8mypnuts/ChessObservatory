@@ -11,6 +11,7 @@ import pytest
 from chess_observatory import __version__
 from chess_observatory.cli.main import _parse_overrides, main
 from chess_observatory.config import Config, load_config
+from chess_observatory.search.params import ParamRegistry
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,33 @@ def missing_config(tmp_path: Path) -> Path:
 def test_version_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["version"]) == 0
     assert capsys.readouterr().out.strip() == f"chess-obs {__version__}"
+
+
+def test_search_accepts_every_registry_parameter(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The CLI ``--param`` surface must reach every registered search knob."""
+    for param in ParamRegistry().sorted_params():
+        argv = [
+            "search",
+            "--fen",
+            "startpos",
+            "--depth",
+            "1",
+            "--param",
+            f"{param.name}={param.default}",
+        ]
+        assert main(argv) == 0, param.name
+    capsys.readouterr()
+
+
+def test_search_json_output_is_machine_readable(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["search", "--fen", "startpos", "--depth", "1", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["depth"] == 1
+    assert payload["pv"]
 
 
 def test_version_flag_exits_zero() -> None:

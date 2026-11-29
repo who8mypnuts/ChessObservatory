@@ -39,6 +39,69 @@ serialise chess positions without a runtime chess dependency.
 - `InvalidSanError` added to the error taxonomy (`core.invalid_san`).
 - `docs/position-api.md` is now the landed, frozen core contract.
 
+### Phase 2 — The Own Engine
+
+The first-party search engine is real: it plays, proves mates, exposes every
+knob, and speaks UCI. The parameter registry is the single source of truth for
+the CLI, the UCI `setoption` list, UI control metadata, and `docs/search.md`.
+
+#### Added
+
+- `search/engine.py`: negamax/PVS with alpha-beta, aspiration windows, MultiPV,
+  principal-variation extraction, mate scores with distance pruning, draw
+  detection (repetition, fifty-move, insufficient material), and quiescence with
+  delta pruning and optional quiet checks.
+- `search/tt.py`: transposition table with buckets, bound flags, aging, a size
+  cap, and ply-relative mate-score storage, plus a preallocated array-backed
+  variant behind the same interface; both are measured by the search bench.
+- `search/ordering.py`: TT move, MVV-LVA, promotions, killers, history,
+  countermoves, and SEE ordering.
+- `search/params.py`: 22-parameter registry with metadata, validation and
+  round-trip tests; `docs/search.md` is generated from it.
+- `search/limits.py`: `SearchLimits` with soft/hard deadlines, move overhead,
+  node and depth caps.
+- `search/presets.py`: `fast`, `balanced`, `deep`, `proof`, `analysis`, and
+  `experiment` presets, including proof-mode overrides.
+- `search/parallel.py`: deterministic parallel root splitting with a stable
+  equal-depth merge.
+- `search/trace.py`: bounded per-depth trace with seldepth, branching, TT hit
+  rate, cutoff counts, PV changes, elapsed time and abort state.
+- `uci/server.py` and the `chess-obs uci` command: UCI handshake, `go` limits,
+  and `setoption` for every registered parameter.
+- `ui/settings.py`: UI control metadata derived from the same registry.
+- `chess-obs search` with `--fen`, `--preset`, `--depth`, `--movetime`,
+  `--nodes`, `--multipv`, `--param` and `--json`.
+- Test gates: mates in 1–5, a 300-position labelled tactical suite (stratified
+  30-position sample by default, full suite with `CHESS_OBS_TACTICAL_FULL=1`),
+  in-process and cross-process determinism, parallel-merge stability, UCI
+  protocol, UI settings coverage, and a depth-6 stress runner.
+- `tools/generate_tactical_suite.py` (deterministic, `--check`-able oracle) and
+  `tools/stress_search.py` (process-parallel, deterministic merge).
+
+#### Fixed
+
+- Preset import defect and proof mode that still enabled heuristic pruning.
+- Inverted transposition-table bounds, ignored `SearchLimits`, hardcoded depth,
+  hash-size misuse, and unused ordering heuristics.
+- Missing draw and root-terminal handling.
+- False mate reports from unadjusted TT mate scores; mate scores are now
+  ply-adjusted on store and probe.
+- Missed quiet mates at the horizon; quiescence now searches quiet checks.
+- Boolean parameters now accept `true`/`false` words in `--param` and
+  `setoption`; integer and non-finite values are rejected instead of silently
+  accepted.
+- `ParamRegistry.from_dict` now preserves parameter metadata, so a round-trip no
+  longer turns booleans into integers or loses ranges and docs.
+- Parallel root splitting now carries registry overrides into workers instead
+  of silently falling back to defaults.
+- `docs/search.md` is now checked against the registry, so generated parameter
+  documentation cannot drift.
+
+#### Changed
+
+- `search()` keeps its `(score, line)` contract; `search_root()`,
+  `search_move()`, `iterative_search()` and `SearchResult` are the richer API.
+
 ## [0.1.0.dev0] — 2026-11-23
 
 Phase 0: foundations and guardrails. No chess logic yet; the point is that every

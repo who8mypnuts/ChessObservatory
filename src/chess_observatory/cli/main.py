@@ -10,6 +10,7 @@ import argparse
 import os
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from chess_observatory import __version__
@@ -20,10 +21,18 @@ from chess_observatory.config import (
     parse_override,
     to_toml,
 )
+from chess_observatory.core.fen import STARTING_FEN, parse_fen
+from chess_observatory.core.make import Board
+from chess_observatory.core.moves import move_to_uci
 from chess_observatory.errors import ChessObservatoryError, CLIError
 from chess_observatory.health import run_checks
 from chess_observatory.logging import configure_logging, get_logger
 from chess_observatory.paths import config_file
+from chess_observatory.search.engine import iterative_search, resolve_context
+from chess_observatory.search.eval import material_evaluate
+from chess_observatory.search.limits import SearchLimits
+from chess_observatory.search.params import ParamRegistry, parse_param_value
+from chess_observatory.search.presets import context_for
 from chess_observatory.serialization import dumps
 
 
@@ -78,6 +87,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     config_sub.add_parser("path", help="print the configuration file path")
 
+    search = subparsers.add_parser("search", help="search a position with the own engine")
+    search.add_argument("--fen", default="startpos", help="FEN to search, or 'startpos'.")
+    search.add_argument(
+        "--preset", choices=["fast", "balanced", "deep", "proof", "analysis", "experiment"]
+    )
+    search.add_argument("--depth", type=int, default=0, help="depth limit")
+    search.add_argument("--movetime", type=float, default=0.0, help="movetime in milliseconds")
+    search.add_argument("--nodes", type=int, default=0, help="node limit")
+    search.add_argument("--multipv", type=int, default=0, help="number of principal variations")
+    search.add_argument(
+        "--param",
+        dest="params",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="override one engine parameter (repeatable).",
+    )
+    search.add_argument("--json", action="store_true", help="print the result as JSON")
+
+    subparsers.add_parser("uci", help="run the own engine as a UCI server")
     subparsers.add_parser("version", help="print the version")
     return parser
 
@@ -97,6 +126,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if args.command == "config":
             return _command_config(args, path=_config_path(args))
+        if args.command == "search":
+            return _command_search(args)
+        if args.command == "uci":
+            return _command_uci()
         if args.command == "version":
             print(f"chess-obs {__version__}")
             return 0
@@ -112,6 +145,72 @@ def main(argv: Sequence[str] | None = None) -> int:
 # --------------------------------------------------------------------------- #
 # Commands
 # --------------------------------------------------------------------------- #
+def _command_search(args: argparse.Namespace) -> int:
+    fen = STARTING_FEN if args.fen == "startpos" else str(args.fen)
+    board = Board(parse_fen(fen))
+    registry = ParamRegistry()
+    for item in args.params:
+        name, separator, raw = item.partition("=")
+        if not separator or not name:
+            raise CLIError(f"Expected NAME=VALUE for --param, got {item!r}.")
+        try:
+            param = registry.get_param(name)
+            registry = registry.with_values({name: parse_param_value(param, raw)})
+        except (KeyError, ValueError) as exc:
+            raise CLIError(f"Invalid --param {item!r}: {exc}") from exc
+
+    if args.preset:
+        context = context_for(args.preset, evaluate=material_evaluate, params=registry)
+    else:
+        limits = SearchLimits(
+            movetime_ms=float(args.movetime),
+            depth=int(args.depth),
+            nodes=int(args.nodes),
+            soft_hard_ratio=float(registry["search.soft_hard_ratio"].default),
+            move_overhead_ms=float(registry["search.move_overhead_ms"].default),
+        )
+        context = resolve_context(
+            limits=limits,
+            params=registry,
+            evaluate=material_evaluate,
+        )
+
+    if args.depth or args.movetime or args.nodes or args.multipv:
+        limits = replace(
+            context.limits,
+            depth=int(args.depth) or context.limits.depth,
+            movetime_ms=float(args.movetime) or context.limits.movetime_ms,
+            nodes=int(args.nodes) or context.limits.nodes,
+        )
+        context = replace(
+            context,
+            limits=limits,
+            max_depth=int(args.depth) or context.max_depth,
+            multipv=int(args.multipv) or context.multipv,
+        )
+
+    result = iterative_search(board, context, effort=args.preset or "custom")
+    if args.json:
+        print(dumps(result))
+        return 0
+    pv = " ".join(move_to_uci(move) for move in result.pv)
+    print(
+        f"score {result.score:.0f} depth {result.depth} seldepth {result.seldepth} "
+        f"nodes {result.nodes} nps {result.nps:.0f} time {result.elapsed_ms:.0f}ms"
+    )
+    print(f"pv {pv}")
+    for line in result.lines:
+        line_pv = " ".join(move_to_uci(move) for move in line.pv)
+        print(f"multipv {line.rank} score {line.score:.0f} pv {line_pv}")
+    return 0
+
+
+def _command_uci() -> int:
+    from chess_observatory.uci.server import main as uci_main
+
+    return uci_main()
+
+
 def _command_doctor(*, as_json: bool) -> int:
     report = run_checks()
     if as_json:
