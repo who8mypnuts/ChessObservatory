@@ -1071,6 +1071,17 @@ an explicit CI leg proving the fallback works.
 8. Learned outputs declare `trust`, `model_id`, and update the model card if
    numbers changed.
 
+#### Automated-tool findings are advisory, never auto-applied
+
+Never apply an automated repair that would introduce an unused import, dead
+code, or a `ruff`/`mypy` failure. A confirmed example: tzero's doctor proposes
+`from dataclasses import field` for `serialization.py` and `fen.py`, where
+`field`/`fields` are local loop and comprehension names. Injecting the import
+would add an unused symbol and break `ruff`; the finding is a false positive.
+Resolve each finding by hand, or record it as a confirmed false positive in the
+relevant phase status block. The same rule applies to suggested rewrites: verify
+them against the test suite before touching a file.
+
 ### 13.2 Typing and data modelling
 
 - `from __future__ import annotations`; frozen dataclasses with `slots=True` for

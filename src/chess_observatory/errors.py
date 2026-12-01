@@ -133,6 +133,11 @@ class EngineProtocolError(EngineError):
     default_hint = "The engine sent a line that is not valid UCI."
 
 
+class EngineConfigError(EngineError):
+    code = "engine.config"
+    default_hint = "Check the engine entry in engines.toml against docs/engines.md."
+
+
 # --------------------------------------------------------------------------- #
 # Storage
 # --------------------------------------------------------------------------- #
