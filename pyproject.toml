@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chess-observatory"
+version = "0.0.0"
+description = "A computational chess research workstation"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.14"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.0",
+    "pytest>=8.0",
+    "python-chess>=1.999",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chess_observatory"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+markers = [
+    "slow: long-running tests (perft depth 5+, large differential runs)",
+]
