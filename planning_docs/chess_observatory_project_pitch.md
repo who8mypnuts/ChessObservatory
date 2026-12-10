@@ -45,8 +45,8 @@ the rules core, search engine, evaluators, specialist analyzers, and
 interface modular, allowing each subsystem to be tested and advanced
 independently. The project is grounded entirely in explicit algorithms,
 mathematics, graph theory, search, formal verification, and
-computational chess---not artificial intelligence or machine learning.
-The ambition is not simply to compete with conventional chess engines,
-but to create a new kind of chess laboratory: one that makes the
+computational chess. The ambition is not simply to compete with
+conventional chess engines, but to create a new kind of chess laboratory:
+one that makes the
 structure, complexity, tactical possibilities, and theoretical depth of
 every position available for rigorous exploration.

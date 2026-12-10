@@ -18,10 +18,10 @@ title: Chess Observatory --- Project Brainstorm
 > engine, a mathematical research laboratory, a tactical microscope, and
 > an interactive chess observatory.
 
-The project must not include AI, machine learning, neural networks, or
-LLM integrations. Its analytical capabilities should come from
-algorithms, mathematics, graph theory, search, formal logic, statistical
-analysis, and computational chess theory.
+Every analytical capability should come from explicit, inspectable
+methods: algorithms, mathematics, graph theory, search, formal logic,
+statistical analysis, and computational chess theory. Each result must
+name the procedure and inputs that produced it.
 
 This is not intended to be merely another chess engine with a graphical
 interface. The larger opportunity is to create software that
@@ -627,8 +627,9 @@ stability and agreement between independent methods.
 
 # 6. Interface: A scientific instrument for chess
 
-Avoid building a conventional chess GUI. Aim for a professional
-computational workstation.
+Avoid building a conventional chess interface. Aim for a professional
+computational workstation delivered as a local web app: a Python backend
+and a TypeScript/React browser UI.
 
 The main workspace could contain independently configurable panels:
 
@@ -763,7 +764,7 @@ graphical application inseparable from the computational engine.
 
 Consider making the computational core a standalone library with a
 command-line interface. This would allow large-scale experiments without
-launching the GUI.
+launching the workspace.
 
 # 10. Three strategic decisions
 
@@ -813,8 +814,9 @@ surrounding that move.
 
 -   [ ] Decide independent engine vs. hybrid vs. analytical platform.
 -   [ ] Define the primary audience.
--   [ ] Establish the project's non-AI/non-ML technical constraints.
--   [ ] Choose an initial programming language and platform.
+-   [ ] Establish the project's determinism and inspectability constraints.
+-   [ ] Choose an initial language and platform: Python backend plus a
+    TypeScript/React web UI.
 -   [ ] Define the position-core API.
 -   [ ] Select the first three analytical subsystems.
 -   [ ] Draft an initial technical architecture.

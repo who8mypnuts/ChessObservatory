@@ -5,9 +5,9 @@ tags:
 - chess
 - implementation-plan
 - architecture
-- pyside6
-- pyside6-qt
-- machine-learning
+- typescript
+- react
+- web-ui
 - testing
 title: Chess Observatory --- Implementation Plan
 related:
@@ -34,7 +34,6 @@ Scope is **complete**: every feature in the brainstorm is assigned to a phase
   because it runs.
 - If a step proves a locked decision (§2) wrong, stop and write an ADR (§13.6)
   before writing code.
-- Anything marked **[ASK]** is a real open question with a working default.
 - Phase effort figures are *focused development days* for one experienced
   developer. They are planning envelopes, not promises.
 - On a new machine, start with `./setup.sh` (Phase 0). It diagnoses, installs,
@@ -51,64 +50,53 @@ Scope is **complete**: every feature in the brainstorm is assigned to a phase
 | D2 | Rules core | **Own** bitboard core; `python-chess` is a **test-only** differential oracle |
 | D3 | Performance path | Pure Python first behind a narrow kernel boundary; numpy for batch math; numba as an optional extra |
 | D4 | v0.1 scope | Instrument MVP: core + search federation + decomposed eval + DNA + geometry/influence + graphs + designed workspace + report export |
-| D5 | Toolchain | Python 3.14, `uv`, PySide6 6.12, numpy 2.x, onnxruntime 1.32, torch 2.15, faiss-cpu 1.16 — all verified resolvable for 3.14 on 2026-11-23 |
+| D5 | Toolchain | Python 3.14 with `uv` on the backend; Node 22 LTS, TypeScript 5.x, React 19 and Vite on the frontend; numpy 2.x and pyarrow 17; numba optional |
 | D6 | Audience | Both: one professional workspace plus layout presets (`Simple`, `Research`, `Tactics`) |
-| D7 | AI/ML policy | **ML, neural networks and LLMs are allowed**, but every output carries an epistemic label: `EXACT` (tablebase/proof), `DERIVED` (algorithm), `LEARNED` (model), `NARRATIVE` (generated text). The classical path is always available and never silently replaced |
+| D7 | Evidence policy | Every output carries an epistemic label: `EXACT` (tablebase/proof) or `DERIVED` (deterministic algorithm). There is no unlabelled output path and no opaque result |
 | D8 | License | MIT for our code; dependencies must be MIT/BSD/Apache/ISC-compatible |
-| D9 | Platforms | **Linux only** (X11 + Wayland). AppImage as primary artifact, Flatpak optional |
+| D9 | Platforms | **Linux-first local web app**: Python backend plus a browser UI. Supported browsers are current Chromium and Firefox. Packaging is a local server launched by `chess-obs serve`; Docker is optional |
 | D10 | External engines | Pluggable registry with ≥ 4 open-source engines preconfigured (Stockfish, Berserk, Ethereal, RubiChess, plus Igel); **never bundled**, detected or user-installed, license-aware |
-| D11 | Reports | Markdown + HTML + **PDF via `QPdfWriter`** from the first reporting phase, not later |
+| D11 | Reports | Markdown + HTML + **PDF via headless Chromium** from the first reporting phase, not later |
 | D12 | Opening knowledge | ECO name table **and** an opening book system: own book format, Polyglot `.bin` reader, book builder, book statistics |
 | D13 | Plugins | **Public, versioned plugin API in v1.0** for analyzers, engines, report sections, chart types, and data importers |
 | D14 | Scope | **No deferral.** Every brainstorm item (§3) ships by v1.0 |
-| D15 | UI approach | QtWidgets shell + custom-painted components + a formal design system (ADR-0008). QML not used for the shell; QML "islands" allowed only if a specific view demands it |
-| D16 | Network | Local-first runtime. Network is touched only by explicit, user-initiated actions: engine install, model download, or an assistant request |
-| D17 | ML runtime | **ONNX Runtime** for inference (CPU default, optional CUDA/ROCm provider); **PyTorch** used for training only. Every model is an optional, checksummed download |
-| D18 | Model governance | Model registry + model cards; models are versioned artifacts; no silent upgrade ever; a learned component may only replace a derived one after passing parity gates (§6.16) |
-| D19 | Themes | **20 theme packs** (12 dark, 6 light, 2 accessibility/greyscale) plus independent board palettes; token-driven, zero hardcoded colours, every theme WCAG-checked |
-| D20 | Assistant | LLM narration/Q&A is **opt-in, local-first**, strictly grounded in computed analysis results, labelled `NARRATIVE`, and never allowed to write numbers into an analysis |
-| D21 | Training | Training is offline-only, reproducible (seeds + dataset hashes + pinned versions), and never runs in CI; CI tests inference and data pipelines only |
+| D15 | UI approach | Browser UI built with TypeScript, React and Vite, a formal design system (ADR-0008), and a Canvas-rendered board. No native desktop toolkit |
+| D16 | Network | Local-first runtime. The backend binds `127.0.0.1`; network is touched only by explicit, user-initiated actions such as engine install or a source download |
+| D17 | Themes | **20 theme packs** (12 dark, 6 light, 2 accessibility/greyscale) plus independent board palettes; token-driven, zero hardcoded colours, every theme WCAG-checked |
 
-### 2.1 AI/ML policy: the trust ladder (D7)
-
-> **Supersedes the brainstorm.** The original brainstorm forbade AI/ML outright.
-> By the owner's decision on 2026-11-23 that constraint is replaced by the policy
-> below. The brainstorm's other constraints (explicit algorithms, no black-box
-> truth claims) still hold.
+### 2.1 Evidence policy (D7)
 
 The project's credibility comes from separating *what is proven* from *what is
-computed* from *what is guessed*. Every value, finding and sentence carries one
-of four labels:
+computed*. Every value, finding and explanation carries one of two labels:
 
 | Label | Meaning | Examples | Guarantees |
 |-------|---------|----------|------------|
 | `EXACT` | Mathematically exhaustive within a stated domain | tablebase WDL/DTM, verified proof tree, perft counts, retrograde results | independently verifiable; a verifier or exhaustive enumeration backs it |
-| `DERIVED` | Deterministic result of a named algorithm with stated inputs | feature values, DNA dimensions, motif detections, graph centrality, classical eval terms | reproducible bit-for-bit on the same inputs |
-| `LEARNED` | Output of a versioned model | NN evaluation, policy priors, embeddings, motif classifier, difficulty estimate | reproducible only within the model's determinism envelope; model card + hash recorded |
-| `NARRATIVE` | Generated prose | assistant explanations, drafted report paragraphs | grounded citations to `EXACT`/`DERIVED`/`LEARNED` facts; text is never a source of numbers |
+| `DERIVED` | Deterministic result of a named algorithm with stated inputs | feature values, DNA dimensions, motif detections, graph centrality, classical eval terms, generated summaries | reproducible bit-for-bit on the same inputs |
 
 Consequences, enforced in code and UI:
 
 1. `Trust` is a required field on `Finding`, `Metric`, `Explanation` and report
    figures. There is no unlabelled output path.
 2. The UI shows a small trust badge on every claim, and offers filters
-   (`Verified only`, `Hide learned`, `Hide narrative`).
-3. Reports print a trust legend and cite the model card for every `LEARNED`
+   (`Verified only`, `All results`).
+3. Reports print a trust legend and cite the algorithm or proof behind every
    figure.
-4. A model may **propose** but never **certify**: proofs and tablebases stay
-   symbolic. A network can suggest "this looks like a fortress"; only bounded
-   proof search may claim it.
-5. Everything works with `ml.enabled = false`. That configuration is a
-   first-class, tested product mode — not a fallback.
+4. Proofs and tablebases stay symbolic. A heuristic may **propose** a candidate,
+   but only bounded proof search or exhaustive enumeration may **certify** it.
+5. Every displayed number is reproducible from named inputs. No opaque scoring
+   path is allowed to replace the explicit classical pipeline.
 
+### 2.2 Consequence of a local web app (D9)
 
-### 2.2 Consequence of Linux-only (D9)
-
-- CI: Ubuntu runners only; UI tests headless via `QT_QPA_PLATFORM=offscreen`.
-- Packaging: AppImage (primary), Flatpak optional; no Windows/macOS builds.
-- Two real display stacks must be smoke-tested manually each release: X11 and
-  Wayland (fractional scaling, no global cursor positioning, no frameless
-  tricks that break tiling WMs).
+- CI: Ubuntu runners; backend tests run headless; frontend unit tests run under
+  Vitest; end-to-end and visual tests run in Playwright on Chromium and Firefox.
+- Packaging: Python wheel plus prebuilt static frontend; optional Docker image.
+  No native desktop toolkit and no platform-specific desktop packaging.
+- Manual checklist per release: Chromium and Firefox at 1280×800 and 1920×1080,
+  200 % zoom, long text truncation, empty states, and every theme's focus ring.
+- The server binds `127.0.0.1`, issues a per-session token, and rejects
+  cross-origin state-changing requests. It is not a multi-user service.
 
 ---
 
@@ -129,17 +117,17 @@ dropped".
 | F | Chess Complexity Analyzer | 13 |
 | G | Move Uniqueness and Criticality | 13 |
 | H | Evaluation Decomposition Engine | 4 |
-| I | Endgame Tablebase Laboratory (retrograde, DTM/DTZ, own format) | 18 |
+| I | Endgame Tablebase Laboratory (retrograde, DTM/DTZ, own format) | 16 |
 | J | Chess Geometry Laboratory (influence density, heat maps) | 8 |
 | K | Pawn Structure Research Engine + transition graph | 11 |
 | L | The Chess Microscope (6 modes) | 8 |
 | M | Exchange Consequence Analyzer + exchange tree | 12 |
-| N | Fortress and Defensive Resource Detector | 18 |
-| O | Opening Structure Genealogy | 19 |
-| P | Position Autopsy | 19 |
-| Q | Proof-Carrying Chess Analysis (AND/OR tree + verifier) | 18 |
-| R | Search Space Observatory (live + replayable tree) | 20 |
-| S | Position Similarity Engine (indexed corpora) | 16 |
+| N | Fortress and Defensive Resource Detector | 16 |
+| O | Opening Structure Genealogy | 17 |
+| P | Position Autopsy | 17 |
+| Q | Proof-Carrying Chess Analysis (AND/OR tree + verifier) | 16 |
+| R | Search Space Observatory (live + replayable tree) | 18 |
+| S | Position Similarity Engine (indexed corpora) | 15 |
 | T | Analysis of Analysis (confidence profile) | 13 |
 
 ### 3.2 Interface and workspace (brainstorm §6)
@@ -147,14 +135,14 @@ dropped".
 | Idea | Phase |
 |------|-------|
 | Dockable, resizable, independently configurable panels | 6 |
-| Full-screen tactical exploration mode | 10 (basic), 20 (full workspace modes) |
-| Graph visualization mode | 9, polished 20 |
+| Full-screen tactical exploration mode | 10 (basic), 18 (full workspace modes) |
+| Graph visualization mode | 9, polished 18 |
 | Position comparison mode | 12 |
-| Game timeline with important events | 19 |
+| Game timeline with important events | 17 |
 | Heat-map overlay system | 8 |
-| Multi-board comparison workspace | 20 |
-| Search-tree explorer | 20 |
-| Analysis notebook recording findings and variations | 20 |
+| Multi-board comparison workspace | 18 |
+| Search-tree explorer | 18 |
+| Analysis notebook recording findings and variations | 18 |
 | Professional workstation look and feel (design system) | 6, enforced every phase |
 | Useful without ever touching conventional engine evaluation | Design rule (§6.9) |
 
@@ -162,16 +150,16 @@ dropped".
 
 | # | Idea | Phase |
 |---|------|-------|
-| 1 | Chess Entropy | 22 |
-| 2 | Sacrifice Laboratory | 22 |
-| 3 | Forced Move Detector | 22 |
-| 4 | King Safety Simulator | 22 |
-| 5 | The Exchange Economy | 23 |
-| 6 | Chess Archaeology | 23 |
-| 7 | Positional Fragility | 23 |
-| 8 | Move Consequence Explorer | 23 |
-| 9 | Theoretical Novelty Detector | 23 |
-| 10 | Chess Mathematics Explorer (zugzwang, opposition, triangulation, domination) | 23 |
+| 1 | Chess Entropy | 19 |
+| 2 | Sacrifice Laboratory | 19 |
+| 3 | Forced Move Detector | 19 |
+| 4 | King Safety Simulator | 19 |
+| 5 | The Exchange Economy | 20 |
+| 6 | Chess Archaeology | 20 |
+| 7 | Positional Fragility | 20 |
+| 8 | Move Consequence Explorer | 20 |
+| 9 | Theoretical Novelty Detector | 20 |
+| 10 | Chess Mathematics Explorer (zugzwang, opposition, triangulation, domination) | 20 |
 
 ### 3.4 Project notes (brainstorm §11)
 
@@ -179,60 +167,14 @@ dropped".
 |------|-----------|
 | Independent vs hybrid vs platform | Hybrid federation (§2 D1, §8) |
 | Primary audience | Both, one workspace + presets |
-| AI/ML governance | §2.1 trust ladder, §6.15–§6.16, ADR-0005 + ADR-0017 |
-| Language and platform | Python 3.14 + PySide6, Linux (§2 D5, D9) |
+| Evidence governance | §2.1, §6.15, ADR-0005 |
+| Language and platform | Python 3.14 backend + TypeScript/React browser frontend, Linux-first (§2 D5, D9) |
 | Position-core API | Defined in Phase 1, documented in `docs/position-api.md` |
 | First three analytical subsystems | **DNA (7), Geometry/Influence (8), Tactics (10)** — chosen because they share the attack map and validate the DRY contracts early |
-| Initial technical architecture | §4–§14, ADR-0008…ADR-0020 |
-| Existing engines to study | §8.2 registry (Stockfish, Berserk, Ethereal, RubiChess, Igel, Lc0, Maia) |
+| Initial technical architecture | §4–§14, ADR-0001…ADR-0016 |
+| Existing engines to study | §8.2 registry (Stockfish, Berserk, Ethereal, RubiChess, Igel) |
 | Measurable goals | §12 budgets, §14 gates, §16 release map |
 
-### 3.5 AI/ML Capability Map
-
-With D7 unlocked, everything the no-ML rule formerly forbade comes back on the
-table. This is the deliberate inventory: what AI can add, where it plugs in, and
-what I recommend.
-
-† = previously excluded by the old no-ML constraint.
-
-**Decisions taken 2026-11-23:** approved — 11 difficulty/human-likeness,
-12 board-image recognition, 13 style profiling, 14 puzzle generation,
-15 repertoire recommendation, 18 blunder-risk prediction. Dropped —
-16 learned book, 17 coach mode, 19 engine-assistance detection, 20 personal
-model. Neural evaluation (Q10) stays opt-in through v1.0.
-
-| Capability | Phase | What it adds | Stance |
-|-----------|-------|--------------|--------|
-| Learned evaluation (NNUE-style / small CNN) † | 17 | positional judgement beyond hand-set terms | **Adopt** as an *additional* evaluator, parity-gated |
-| Policy prior + MCTS search mode † | 17 | narrower search, AlphaZero-style exploration | **Adopt** as an optional mode |
-| Gradient-based weight tuning for classical terms † | 17 | escapes the hand-tuning ceiling | **Adopt** |
-| Self-play data generation + training loop † | 15–17 | continual improvement with SPRT gates | **Adopt** (offline) |
-| Learned position embeddings † | 16 | "feels like" similarity, latent-space DNA | **Adopt** as an extra metric |
-| ANN index (HNSW / faiss) for corpora † | 16 | similarity at 10M+ positions | **Adopt**, optional dependency |
-| Learned motif / combination classifier † | 21 | catches tactical patterns hand rules miss | **Adopt**, second opinion only |
-| Difficulty estimation and human-likeness (Maia-style) † | 21 | "what would a 1600 play?", puzzle ratings | **Adopt** — opt-in, calibrated, `LEARNED` |
-| Board-image recognition (paste a screenshot) † | 21 | position capture from diagrams/photos | **Adopt** — manual confirmation always required |
-| Player style profiling and clustering † | 21 | repertoire and style coaching | **Adopt** — per-axis evidence shown |
-| Puzzle generation with calibrated difficulty † | 21 | training material from your own games | **Adopt** — uniqueness proved by search |
-| Opening repertoire recommendation † | 21, 23 | ranked repertoire by style/level | **Adopt** — explainable via features + statistics |
-| Learned opening book (policy priors) | 14, 17 | stronger, style-aware book | **Not planned for v1.0** — statistical book + Polyglot only |
-| Assistant: natural-language explanations and Q&A † | 24 | accessibility; "why" in words | **Adopt**, opt-in |
-| Assistant: report drafting † | 24 | faster, polished prose with grounded citations | **Adopt**, opt-in |
-| Coach mode (interactive lessons) † | 24 | teaching workflows over verified findings | **Not planned for v1.0** — a second product |
-| Fortress / defensive-resource candidate generation † | 18 | proposes candidates for proof verification | **Adopt**, proposal only |
-| Blunder-risk and human-error prediction † | 21 | richer autopsy ("what a human misses here") | **Adopt** — confidence intervals, explicit error rates |
-| Approximate tablebases via networks | — | smaller footprint | **Not planned** — breaks `EXACT` |
-| Learned centrality for piece graphs (GNN) | 9 | possibly better importance ranking | **Not planned** — destroys interpretability |
-| Engine-assistance / cheating detection | 21 | integrity analysis for events | **Not planned** — false-positive harm outweighs value |
-| Personal model trained on your own games | 21 | style-matched analysis | **Not planned** — privacy and data-volume cost |
-| Auto-labelling to bootstrap training sets † | 15, 21 | accelerates dataset building | **Adopt**, labels verified before use |
-
-Rules for every adopted row:
-1. The classical/derived path stays and is never removed.
-2. A learned component ships only with a model card, a hash, and a parity gate.
-3. Its outputs are labelled `LEARNED` and are filterable in UI and reports.
-4. Anything that claims a definitive chess result must be re-verifiable by
-   search, tablebase, or proof.
 
 ---
 
@@ -242,10 +184,14 @@ Rules for every adopted row:
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ ui/            PySide6 workspace, design system, board, panels   │
+│ web/           TypeScript + React browser UI, design system,     │
+│                board, charts, panels, presets                     │
+├──────────────────────────────────────────────────────────────────┤
+│ server/        versioned HTTP + WebSocket API, static asset host, │
+│                session token, request validation                  │
 ├──────────────────────────────────────────────────────────────────┤
 │ cli/           commands: analyze · dna · similar · autopsy ·      │
-│                experiment · engines · doctor · book               │
+│                experiment · engines · doctor · book · serve       │
 ├──────────────────────────────────────────────────────────────────┤
 │ services/      The only API front-ends may call. Workflows:       │
 │                open, move, analyze, compare, edit, export,        │
@@ -259,11 +205,6 @@ Rules for every adopted row:
 │         proof · similarity · opening · autopsy · genealogy ·      │
 │         labs/* · store/ · experiments/ · reports/ · plugins/      │
 ├──────────────────────────────────────────────────────────────────┤
-│ assistant/     LLM adapter, grounding, prompt templates, cache    │
-├──────────────────────────────────────────────────────────────────┤
-│ ml/            encodings · model registry · inference backends ·  │
-│                datasets · training harness · self-play · gates    │
-├──────────────────────────────────────────────────────────────────┤
 │ eval/          Feature registry, terms, decomposition, explain    │
 │ search/        negamax, TT, ordering, limits, traces, parallel    │
 │ uci/           client, server, registry, quirks, consensus        │
@@ -274,22 +215,23 @@ Rules for every adopted row:
 ```
 
 **Enforced rules**
-- `core` imports nothing from this project (`ml/` may import `core`).
-- Only `ui/` may import PySide6 (import-graph test).
+- `core` imports nothing from this project.
+- Only `server/` may import the web framework (FastAPI/Uvicorn); only `web/`
+  may use browser APIs. The two communicate exclusively through the versioned
+  HTTP/WebSocket contract.
 - Only `tests/` may import `python-chess` or `networkx` (import-graph test).
-- `torch` may only be imported by `ml/training/`; inference uses ONNX Runtime
-  behind `ml/inference/` (import-graph test, so a missing CPU install never
-  breaks the app).
-- `cli` and `ui` never call analyzers directly — only `services/`.
+- `cli` and `server` never call analyzers directly — only `services/`.
+- The frontend never computes chess rules or statistics; it renders payloads
+  and `Layer`/`ChartSpec` values supplied by the backend.
 - Analyzers receive immutable `Position` snapshots; only `core`/`search` mutate
   a working `Board`.
 - No module-level mutable singletons; a `RuntimeContext` is passed explicitly.
 
 ### 4.2 Why `services/`
 
-It is what keeps the GUI thin and guarantees CLI parity: if a capability cannot
-be expressed as a service call, it is a design smell. This is the primary
-defence against "the GUI became the program".
+It is what keeps the browser UI thin and guarantees CLI/API parity: if a
+capability cannot be expressed as a service call, it is a design smell. This is
+the primary defence against "the frontend became the program".
 
 ### 4.3 Threading model
 
@@ -298,10 +240,10 @@ defence against "the GUI became the program".
 - Python threads do **not** speed up pure-Python search (GIL). Real parallelism
   comes from (a) multiple concurrent jobs as processes, (b) numba kernels with
   `nogil=True`, (c) root-splitting across processes for deep searches.
-- Neural inference runs in a worker thread with a **bounded** batch queue;
-  ONNX Runtime releases the GIL, so this genuinely overlaps with searching.
-- The GUI thread only paints and dispatches. A debug watchdog asserts no
-  handler blocks > 50 ms.
+- HTTP handlers validate and dispatch; progress and live traces stream over a
+  WebSocket. The UI event loop only renders and dispatches.
+- A debug watchdog asserts no request handler blocks > 50 ms and no background
+  job emits more than 20 progress updates per second.
 
 ---
 
@@ -309,14 +251,14 @@ defence against "the GUI became the program".
 
 ```
 ChessObservatory/
-├── pyproject.toml · uv.lock · README.md · LICENSE · setup.sh
+├── pyproject.toml · uv.lock · package.json · package-lock.json
+├── README.md · LICENSE · setup.sh
 ├── docs/
-│   ├── adr/                  ADR-0001 … ADR-0020
+│   ├── adr/                  ADR-0001 … ADR-0016
 │   ├── architecture.md
 │   ├── position-api.md
 │   ├── metrics.md            generated from the feature registry
 │   ├── search.md             every search parameter and what it does
-│   ├── models.md            model cards, gates, and benchmark results
 │   ├── themes.md             theme packs, palettes, accessibility notes
 │   ├── user/                 per-panel user guide
 │   └── gallery/              reference screenshots per milestone
@@ -346,47 +288,39 @@ ChessObservatory/
 │   │               backup · corpus
 │   ├── opening/    eco · book_format · polyglot · builder · stats · novelty
 │   ├── similarity/ index · query · buckets
-│   ├── autopsy/    events · rules · narrative
+│   ├── autopsy/    events · rules · reconstruction
 │   ├── genealogy/  cluster · families
 │   ├── labs/       entropy · sacrifice · forced · kingsim · economy
 │   │               archaeology · fragility · consequence · mathx
 │   ├── experiments/ spec · runner · stats · sprt · report
 │   ├── reports/    document · templates · exporters (md/html/pdf) · figures
 │   ├── plugins/    api · loader · manifest · conformance
-│   ├── ml/
-│   │   ├── encoding/   board planes · history · move indices · augmentations
-│   │   ├── models/     registry · manifest · cards · downloads · integrity
-│   │   ├── inference/  backend protocol · onnx · torch · batched queue
-│   │   ├── datasets/   builders · splits · provenance · hashing · filtering
-│   │   ├── training/   loop · configs · checkpoints · metrics · seeds
-│   │   ├── selfplay/   generator · labeling · storage
-│   │   └── gates/      parity vs classical · calibration · latency · ablation
-│   ├── learned/    eval_nn · policy · embeddings · motif_clf · difficulty
-│   │               human_like · style · vision (board-image recognition)
-│   ├── assistant/  adapter · grounding · prompts · cache · redaction
 │   ├── services/
-│   ├── cli/
-│   └── ui/
-│       ├── app.py · main_window.py · bus.py · session.py
-│       ├── design/    tokens · theme · qss · icons · motion · theme_packs
-│       ├── components/ buttons · chips · sliders · tabs · cards · toasts
-│       │               skeletons · toolbars · segmented · tables · trust_badge
-│       ├── board/      widget · overlays · pieces · drag · promotion · coords
-│       ├── charts/     line · area · stacked · radar · gauge · timeline
-│       │               heatlegend · sparkline · graphview
-│       ├── panels/     one module per panel
-│       ├── models/     Qt item models (moves, variations, findings, notebook)
-│       └── presets/    layout presets + schema
-├── tests/  unit/ · property/ · differential/ · golden/ · ui/ · chaos/ · fuzz/
-│           ml/ (inference, datasets, gates)
-├── benchmarks/  (includes inference latency and batch throughput)
-├── models/  registry.toml · downloaded artifacts (git-ignored)
+│   ├── server/     app · routes · websocket · auth · static
+│   └── cli/        command registry · commands/*
+├── web/
+│   ├── index.html · vite.config.ts · tsconfig.json · package.json
+│   ├── src/app/           bootstrap · router · session · typed API client
+│   ├── src/design/        tokens · theme · css · icons · motion
+│   ├── src/components/    buttons · chips · tabs · cards · toasts
+│   │                       trust_badge · tables · dialogs · command palette
+│   ├── src/board/         canvas board · overlays · pieces · drag · promotion
+│   ├── src/charts/        line · area · stacked · radar · gauge · timeline
+│   │                       heatlegend · sparkline · graphview
+│   ├── src/panels/        one module per panel
+│   ├── src/state/         moves · variations · findings · notebook
+│   ├── src/presets/       layout presets + schema
+│   └── e2e/               Playwright specs and screenshot goldens
+├── tests/  unit/ · property/ · differential/ · golden/ · api/ · chaos/ · fuzz/
+├── benchmarks/
 └── assets/  pieces/ · icons/ · fonts/ · themes/ (20 packs) · board_palettes/
-            samples/ · models/examples/
+            samples/
 ```
 
 **Mirroring rule:** `tests/unit/<path>/test_<module>.py` mirrors
-`src/chess_observatory/<path>/<module>.py`.
+`src/chess_observatory/<path>/<module>.py`. Frontend unit tests are colocated as
+`web/src/**/*.test.ts`; browser flows and visual goldens live in `web/e2e/`.
+
 
 ---
 
@@ -448,13 +382,12 @@ and PDF. No panel paints its own chart from scratch.
 AnalysisResult(analyzer_id, version, position_key, params_hash,
                payload, layers, findings, metrics, failures,
                effort_used, elapsed_ms, cache_hit, reproducibility,
-               trust,            # EXACT | DERIVED | LEARNED | NARRATIVE
-               model_id)         # set only when trust == LEARNED
+               trust)            # EXACT | DERIVED
 ```
 
 One serializer decides JSON shape. `reproducibility` records seeds, engine
-ids/versions, parameter hashes, and model hashes — enough to replay the
-analysis exactly, or to explain why a replay differs.
+ids/versions, and parameter hashes — enough to replay the analysis exactly, or
+to explain why a replay differs.
 
 ### 6.6 Effort Profiles
 
@@ -475,9 +408,9 @@ Every long operation has `progress`, `cancel`, `partial`. Progress is throttled
 
 `uci/registry.py` — one `EngineSpec` per engine: id, display name, license,
 homepage, binary name patterns, protocol quirks, default options, strength
-class, behavioral tags (`deterministic`, `neural`, `supports_multipv`,
-`slow_stop`). The UI engine picker, CLI flags, config, and license notices are
-all generated from this one table.
+class, behavioral tags (`deterministic`, `supports_multipv`, `slow_stop`). The UI
+engine picker, CLI flags, config, and license notices are all generated from
+this one table.
 
 ### 6.9 Services
 
@@ -504,16 +437,16 @@ evaluation" requirement, made testable.
 
 `reports/document.py` defines `ReportDocument(sections, figures, tables,
 metadata, toc)`. `exporters/markdown.py`, `html.py` (self-contained, inline
-SVG), and `pdf.py` (`QPdfWriter`) render it. Content generation never knows the
-output format.
+SVG), and `pdf.py` (headless Chromium print) render it. Content generation never
+knows the output format.
 
 ### 6.11 Design System
 
-`ui/design/tokens.py` is the single source of colour, spacing, radius,
-elevation, typography, motion. It generates the Qt stylesheet, the palette, the
-chart colours, and the icon tint map. No literal hex code outside `tokens.py`
-or a theme pack file. **20 theme packs** and independent board palettes are data,
-not code (§10.2).
+`web/src/design/tokens.ts` is the single source of colour, spacing, radius,
+elevation, typography and motion. It emits CSS custom properties, the chart
+palette, and the icon tint map. No literal hex code outside `tokens.ts` or a
+theme pack file. **20 theme packs** and independent board palettes are data, not
+code (§10.2).
 
 ### 6.12 Corpus Abstraction
 
@@ -531,8 +464,7 @@ One runner, one stats module, one report shape.
 ### 6.14 Plugin API
 
 `plugins/api.py` defines versioned entry points: `AnalyzerPlugin`,
-`EnginePlugin`, `ModelPlugin` (custom inference backend), `ReportSectionPlugin`,
-`ChartPlugin`, `ImporterPlugin`.
+`EnginePlugin`, `ReportSectionPlugin`, `ChartPlugin`, `ImporterPlugin`.
 Manifest = TOML with `api_version`, permissions (`filesystem:read`,
 `subprocess:engine`), and declared capabilities. Loader validates manifests,
 runs conformance tests, isolates failures, and shows a permissions dialog on
@@ -540,38 +472,34 @@ first use.
 
 ### 6.15 Trust Labels
 
-`core/trust.py` (no dependencies) defines the enum and the rules:
-`EXACT > DERIVED > LEARNED > NARRATIVE` in evidential strength, but they are not
-a ranking — they are different kinds of claim. Each output type declares its
-label; `AnalysisResult.trust` is the *weakest* label among its contents unless
-the contents are partitioned. UI badges, report legends, and the
-`Verified only` filter are driven entirely by this field.
+`core/trust.py` (no dependencies) defines the enum and the rules: `EXACT` and
+`DERIVED` are different kinds of claim, not a ranking. Each output type declares
+its label; `AnalysisResult.trust` is `EXACT` only when every contributing
+content item is exact. UI badges, report legends, and the `Verified only` filter
+are driven entirely by this field.
 
 A test enumerates every `Finding` and `Metric` producer and asserts a label is
 declared. There is no default.
 
-### 6.16 Model Registry and Parity Gates
+### 6.16 Web API Contract
 
-`ml/models/registry.py` — one entry per model artifact:
+`server/` exposes one versioned contract. Requests and responses are typed and
+documented from a generated OpenAPI schema:
 
 ```
-ModelSpec(id="eval.nnue.small", version="3", sha256=..., bytes=...,
-          architecture="halfkp-256x2", inputs=Fingerprint spec,
-          license="...", trained_on=DatasetRef(hash, license, games, plies),
-          card="docs/models/eval-nnue-small-v3.md",
-          determinism=Deterministic.CPU_ONLY,
-          gates=GateReport(...), trust=LEARNED)
+GET  /api/v1/session
+POST /api/v1/games                         open/save/import
+POST /api/v1/move                          make move, undo
+POST /api/v1/analyze                       start an analysis job
+GET  /api/v1/jobs/{id}                     job state and partial results
+WS   /api/v1/jobs/{id}/events              progress, live traces, cancellation
+POST /api/v1/reports                       export markdown/html/pdf
+GET  /api/v1/health                        doctor summary
 ```
 
-Rules:
-- Model files are **optional downloads**, checksum-verified, never committed.
-- A model is usable only if `gates` passes for the configured parity profile.
-- `GateReport` records: accuracy vs search labels, Elo delta vs the classical
-  evaluator in fixed-node self-play, calibration (ECE), CPU latency p50/p99,
-  GPU latency, ablation (what happens when the network is removed), and the
-  exact benchmark command.
-- Deleting `models/` and setting `ml.enabled=false` must leave a fully working
-  application — that is an enforced test, not a hope.
+Every response carries `api_version`, `trust` and `reproducibility`. Frontend
+types are generated from the schema. A breaking change requires a version bump
+and a migration test on both sides.
 
 ---
 
@@ -609,7 +537,7 @@ infinite, multi_pv, soft_hard_ratio, move_overhead_ms, max_depth)`.
 
 - Soft/hard deadline split, with deadline propagation from the analysis
   pipeline (an analyzer's budget becomes the search's hard ceiling).
-- `move_overhead_ms` compensates for GUI/transport latency.
+- `move_overhead_ms` compensates for UI/transport latency.
 - Ponder support behind a flag (opt-in; disabled in analysis).
 - Every search returns `SearchResult(score, bound, pv, depth, seldepth, nodes,
   nps, elapsed_ms, tt_stats, cutoff_stats, effort_used)`.
@@ -655,25 +583,6 @@ and analysis effort profiles (§6.6) are separate concepts and never conflated.
 - Used to validate every search change; results committed as
   `docs/experiments/NNNN-*.md`.
 
-### 7.8 Learned guidance (optional, off by default)
-
-When `ml.enabled` and a model is installed, search can consume two learned
-signals, each individually switchable:
-
-- **Policy prior** — replaces or blends with history/SEE ordering; measured by
-  nodes-to-depth, not by vibes.
-- **Neural evaluation** — used at leaf nodes, or as a *residual* on top of the
-  classical decomposition (the residual is shown separately and labelled
-  `LEARNED`, so the explanation never pretends to be complete).
-- **MCTS mode** (experimental tier) — policy/value guided, with the same
-  `SearchResult` shape and the same trace instrumentation.
-
-Guarantees: classical ordering/eval remains available and is the default until
-the parity gate passes; every learned run records `model_id` in
-`reproducibility`; a missing or corrupt model degrades to the classical path with
-a visible warning, never a crash. GPU inference is marked
-`HW_DEPENDENT` for determinism purposes and is never used for `Proof` mode.
-
 ---
 
 ## 8. External Engine Federation
@@ -693,16 +602,11 @@ tournaments — follows automatically.
 | Ethereal | Classical eval reference | GPLv3 |
 | RubiChess | Strong classical reference | GPLv3 |
 | Igel | Aggressive style contrast | GPLv3 |
-| Lc0 | Neural reference | GPLv3 + network weights; first-class now that D7 allows learned references; flagged `neural`, results labelled `LEARNED` |
-| *(opt-in)* Maia 1100–1900 | Human-likeness reference | Neural, trained on human games; used only for difficulty/human-style features (Phase 21) |
 
 Rules:
 - **Never bundle** engine binaries. Detect on `PATH`, read a config path, or
   offer `chess-obs engines install <id>` which fetches the official release,
   verifies a checksum, and shows license + source link before writing.
-- Neural engines are marked in the registry (`kind=neural`, `needs_gpu`,
-  `weights_license`) so the UI can show a GPU/weights notice and so consensus
-  results can label them `LEARNED` rather than treating them as ground truth.
 - Any engine can be added by the user; the registry is data, not code.
 - A "no engines configured" state is fully functional (own engine only).
 
@@ -748,12 +652,9 @@ UTF-8 names. Every quirk flag has a fixture proving the adapter copes.
 ### 9.1 Storage
 
 - SQLite (WAL) for positions, games, analyses cache, notebooks, reports
-  metadata, book stats, **datasets, models, training runs, gate reports**;
-  forward-only migrations with tests.
-- Parquet (memory-mapped float32 columns) for corpus-scale vectors and dataset
-  shards; similarity and training scans never touch SQLite row-by-row.
-- Model artifacts live in `models/` (git-ignored), addressed by sha256 and
-  described by the registry; the database stores only references.
+  metadata and book stats; forward-only migrations with tests.
+- Parquet (memory-mapped float32 columns) for corpus-scale vectors and shards;
+  similarity scans never touch SQLite row-by-row.
 - Integrity: `PRAGMA integrity_check` on demand, checksummed backups,
   transactional imports, resumable jobs, disk-space preflight.
 
@@ -767,7 +668,7 @@ abort the batch), progress + cancel. Ships one small sample corpus
 ### 9.3 ECO
 
 `opening/eco.py` — ECO code + name + representative line, from an openly
-licensed dataset (CC0-class; license recorded in `assets/`). Matched by move
+openly licensed table (CC0-class; license recorded in `assets/`). Matched by move
 sequence with fallback to longest-prefix; shown in the game panel, book panel,
 autopsy, genealogy, and reports.
 
@@ -785,37 +686,20 @@ autopsy, genealogy, and reports.
   detection; used by the Novelty Detector and Autopsy.
 - Book play is available but **disabled by default in analysis** so results
   stay explainable.
-- Book play stays **statistical**: corpus win rates plus Polyglot. A learned
-  opening book is not planned for v1.0 (§3.5); the policy head is used for move
-  ordering, not for book authoring.
-
-### 9.5 Training data provenance
-
-Every dataset that feeds a model has a manifest:
-
-```
-DatasetRef(id, sha256, created_at, source="pgn-import|self-play|engine-labels",
-           license, games, positions, filters, generator_version)
-```
-
-- Datasets are built from openly licensed corpora or self-play; provenance is
-  recorded per source and surfaced in the model card.
-- Splits are deterministic and stored, so a val/test position can never leak
-  into training (tested: hash intersection must be empty).
-- Deletion is supported: removing a dataset marks dependent models as
-  `orphaned` in the registry rather than silently keeping them usable.
-- Nothing is uploaded. Training is local and offline.
+- Book play stays **statistical**: corpus win rates plus Polyglot.
 
 ---
 
 ## 10. Interface: A Scientific Instrument
 
 Beauty is a requirement, not decoration. The target is "expensive laboratory
-software": calm, dense, precise, dark by default, with deliberate motion.
+software": calm, dense, precise, dark by default, with deliberate motion, in a
+browser tab that feels like an instrument rather than a website.
 
 ### 10.1 Design system
 
-**Tokens** (single source: `ui/design/tokens.py`)
+**Tokens** (single source: `web/src/design/tokens.ts`, emitted as CSS custom
+properties)
 
 | Token group | Values |
 |-------------|--------|
@@ -827,21 +711,22 @@ software": calm, dense, precise, dark by default, with deliberate motion.
 | Radius | 4 (controls), 8 (cards), 12 (panels), 999 (chips) |
 | Elevation | 3 levels: hairline border, 1 px shadow, 2 px ambient |
 | Typography | Inter (OFL) 11/12/13/15/20/28 px; JetBrains Mono (OFL) for numbers, nodes, FEN, engine output |
-| Motion | 120 ms micro, 200 ms panel, 280 ms layout; ease `cubic-bezier(0.2, 0, 0, 1)`; disable-able |
+| Motion | 120 ms micro, 200 ms panel, 280 ms layout; ease `cubic-bezier(0.2, 0, 0, 1)`; disable-able and reduced-motion aware |
 
 **Rules**
-- No stock Qt look: every interactive control is styled, including menus,
-  tabs, scrollbars, splitter handles, tooltips, and dialogs.
+- No stock browser look: every interactive control is styled, including menus,
+  tabs, scrollbars, split handles, tooltips, dialogs and focus rings.
 - Density modes: `Comfortable` and `Compact` (row heights 32 / 26 px).
-- No literal colour outside `tokens.py` or a theme pack (§10.2).
+- No literal colour outside `tokens.ts` or a theme pack (§10.2).
 - Every chart colour sequence is colourblind-checked; heat maps default to
   cividis, with a diverging blue↔red mode for net influence.
 
 ### 10.2 Theme packs (20 shipped, unlimited user themes)
 
-A theme is **data**, not code: a TOML pack that supplies token overrides and
+A theme is **data**, not code: a JSON pack that supplies token overrides and
 declares its variant, license, and board palette. Packs may inherit from a base
-(`based_on`), so a new theme is often 20 lines.
+(`based_on`), so a new theme is often 20 lines. Theme packs are applied by
+swapping CSS custom properties; no component knows a theme name.
 
 **Shipped set (20)**
 
@@ -874,9 +759,9 @@ combines with any palette (400 combinations), because board colours are their
 own token group.
 
 **Theme system behaviour**
-- Instant switching at runtime, no restart; remembered per layout preset.
+- Instant switching at runtime, no reload; remembered per layout preset.
 - Theme browser with live preview tiles; search and filter by variant.
-- Custom theme editor with import/export TOML, plus a user themes directory.
+- Custom theme editor with import/export JSON, plus a user themes directory.
 - Print/PDF palette mapping: dark themes map to a print-safe light variant so
   reports are never dark-on-dark.
 - `chess-obs themes list|validate|export`.
@@ -885,7 +770,7 @@ own token group.
 - Required-token completeness (missing key = build failure).
 - Contrast: body text ≥ 4.5:1, large text/UI borders ≥ 3:1; a11y themes ≥ 7:1.
 - Semantic distinctness: accent/warning/danger distinguishable under simulated
-  deuteranopia and tritanopia (pure-Python simulation in tests).
+  deuteranopia and tritanopia (TypeScript tests).
 - Chart sequence length and monotone lightness for heat-map ramps.
 
 ### 10.3 Component library (built once, used everywhere)
@@ -897,59 +782,65 @@ toast, inline alert, empty state, skeleton loader, progress bar (determinate +
 indeterminate), table (striped, sortable, virtualised), tree, split handle,
 context menu, dialog frame, command palette.
 
-Each component: one module, token-driven, keyboard-accessible, and covered by a
-pytest-qt test. No panel may hand-roll a control that exists in the library.
+Each component: one React module, token-driven, keyboard-accessible, with a
+Vitest unit test and a Playwright interaction smoke test. No panel may hand-roll
+a control that exists in the library.
 
 ### 10.4 Board rendering
 
-Custom `BoardWidget` on `QPainter` (no QGraphicsScene):
+`<BoardCanvas>` draws on a single HTML canvas with the 2D context:
 
-- Board pixmap cached per size/palette; dirty-region repaint only.
+- Device-pixel-ratio aware; board layers cached in an `OffscreenCanvas` per
+  size/palette; dirty-region repaint only.
 - Piece sets: two vetted CC0/MIT sets bundled with attribution, plus
-  user-provided sets from the assets directory with license metadata.
+  user-provided SVG/PNG sets from the assets directory with license metadata.
 - Coordinates, rank/file labels, turn indicator, move-number gutter.
 - Overlays from `Layer`: legal-move dots, last-move tint, check pulse (one
   480 ms pulse, never looping), arrows (rounded shaft, 14 px head, 75 % alpha),
   heat maps (max 35 % opacity + legend), piece badges (pin, overloaded,
   hanging), diff tints (added/removed/weakened).
-- Trust badges on evaluated overlays: a learned heat map is visibly marked, so
-  a model output is never mistaken for a measured one.
-- Interactions: click-to-move, drag with spring-back, promotion picker,
+- Trust badges on evaluated overlays: every overlay states `EXACT` or
+  `DERIVED`, so a heuristic is never mistaken for a proven result.
+- Interactions: click-to-move, pointer drag with spring-back, promotion picker,
   keyboard move entry, right-click annotations (arrows, circles) that persist
   in the notebook.
-- 60 fps target during drag; assert no full-board repaint on hover.
+- 60 fps target during drag; a test asserts hover does not repaint the whole
+  board layer.
 
 ### 10.5 Charts and graphs
 
-- `ui/charts/` implements line, area, stacked bar, radar, gauge, timeline,
-  sparkline, and heat legend from `ChartSpec` (§6.4).
-- `ui/charts/graphview.py`: deterministic force-directed layout
-  (Fruchterman–Reingold with fixed seed), level-of-detail, edge bundling for
-  dense graphs, focus+context, minimap, smooth zoom/pan, node pinning.
-  Layout algorithms live in `graphs/layout.py` (tested, no `networkx` at
-  runtime).
+- `web/src/charts/` implements line, area, stacked bar, radar, gauge, timeline,
+  sparkline, and heat legend from `ChartSpec` (§6.4), using lightweight SVG
+  renderers with shared scales and axes.
+- `web/src/charts/graphview.tsx`: deterministic coordinates supplied by
+  `graphs/layout.py` (seeded Fruchterman–Reingold), level-of-detail, edge
+  bundling for dense graphs, focus+context, minimap, smooth zoom/pan, node
+  pinning. Canvas rendering for large graphs.
 - The search-tree explorer reuses the same graph view with a different layout
   strategy and node decorators.
 
 ### 10.6 Workspace
 
-- QMainWindow with docks; panel registry declares id, title, default area,
-  min size; `View` menu is generated, never hardcoded.
+- React shell with resizable, dockable panels; split panes and CSS grid. The
+  panel registry declares id, title, default area, min size; the `View` menu is
+  generated, never hardcoded.
 - Presets: `Simple`, `Research`, `Tactics`, `Compare`, `Endgame`, `Observatory`,
-  `Learning`; JSON layouts in the config dir, versioned, with corrupt-layout
-  recovery. A preset also stores its theme, board palette, and density.
-- Command palette (`Ctrl+K`) over all actions, panels, and analyses.
-- Full-screen modes: `Tactics` (large board + motif list + variation strip) and
-  `Presentation` (board + minimal eval, for showing someone a position).
-- Session autosave: window state, current game, open boards, notebook, panel
-  layout, theme — restored after a crash.
+  `Study`; JSON layouts stored through the server config API, versioned, with
+  corrupt-layout recovery. A preset also stores its theme, board palette, and
+  density.
+- Command palette (`Ctrl+K` / `Cmd+K`) over all actions, panels, and analyses.
+- Full-screen modes via the browser Fullscreen API: `Tactics` (large board +
+  motif list + variation strip) and `Presentation` (board + minimal eval).
+- Session autosave: workspace state, current game, open boards, notebook, panel
+  layout, theme — restored after a crash or reconnect.
 
 ### 10.7 Motion and feedback
 
-Motion is used only to explain change: piece slide, PV highlight sweep,
-panel fade-in on first analysis, chart draw-in on new data, progress shimmer.
-Every animation respects `ui.motion.enabled = false`. Data is never hidden
-behind an animation: the final state is always reachable instantly.
+Motion is used only to explain change: piece slide, PV highlight sweep, panel
+fade-in on first analysis, chart draw-in on new data, progress shimmer. Every
+animation respects the `ui.motion.enabled` setting and
+`prefers-reduced-motion`; data is never hidden behind an animation. The final
+state is always reachable instantly.
 
 ### 10.8 Visual QA
 
@@ -961,13 +852,16 @@ Golden matrix (deliberately bounded so it stays maintainable):
 | Representative | all 20 | board + eval, graph, PDF page | 60 at 1x |
 | Structural (not pixel) | all 20 | token completeness, contrast, palette math | unit tests |
 
-- `QT_QPA_PLATFORM=offscreen`, fixed fonts and DPI, so images are stable.
-- `chess-obs ui --screenshot <panel> --theme <id> --out file.png` for headless
-  review.
+- Playwright with `deviceScaleFactor` fixed, bundled fonts, and stable viewport
+  sizes, so images are reproducible.
+- `chess-obs screenshot --panel <id> --theme <id> --out file.png` drives the
+  headless browser for review.
 - `docs/gallery/` holds the approved reference set; it changes only when a
   visual change is intentional and reviewed.
-- Manual checklist per release: X11, Wayland, fractional scaling, font fallback,
-  long text truncation, empty states, 250 % zoom, every theme's focus ring.
+- Manual checklist per release: Chromium and Firefox, 200 % zoom, fractional
+  scaling, font fallback, long text truncation, empty states, every theme's
+  focus ring.
+
 
 ---
 
@@ -975,27 +869,24 @@ Golden matrix (deliberately bounded so it stays maintainable):
 
 `ReportDocument` (§6.10) with sections: Summary, Trust Legend, Evaluation
 Story, Decomposition, DNA, Geometry/Influence, Tactical Events, Graph Analysis,
-Counterfactuals, Horizon, Complexity/Criticality, Tablebase/Proof, Learned
-Analysis (only when models were used), Autopsy Timeline, Similar Positions,
-Model Cards, Bibliography of Methods.
+Counterfactuals, Horizon, Complexity/Criticality, Tablebase/Proof, Autopsy
+Timeline, Similar Positions, Methods and Reproducibility.
 
-- Every figure and table carries its trust label; the legend explains all four
-  labels in one page.
-- `LEARNED` sections always state model id, version, hash, and the gate report
-  that allowed it into the product.
-- The assistant's prose (if used) appears in a clearly marked `NARRATIVE` block
-  with citations to the findings it summarises.
-
+- Every figure and table carries its trust label; the legend explains `EXACT`
+  and `DERIVED` in one page.
+- Every report section states the algorithm, parameters, engine ids and versions
+  needed to reproduce it.
 - **Markdown**: clean, version-controllable.
 - **HTML**: single self-contained file, inline SVG boards and charts, no
   external URLs, print stylesheet.
-- **PDF** via `QPdfWriter` from the first reporting phase: paginated layout
-  engine (A4 + Letter), margins, running header/footer, page numbers, TOC,
+- **PDF** via headless Chromium from the first reporting phase: paginated
+  layout (A4 + Letter), margins, running header/footer, page numbers, TOC,
   figures with captions, tables that split across pages correctly, embedded
   fonts (Inter + JetBrains Mono subsets).
 - Determinism: identical input → identical page images. Because PDFs embed
   timestamps, tests compare **rendered page images**, not bytes.
 - PDF is available from every panel's "Export" action, and via CLI.
+
 
 ---
 
@@ -1045,14 +936,12 @@ an explicit CI leg proving the fallback works.
 | Corpus DNA scan | ≥ 20k positions/s |
 | Similarity query, 1M positions | ≤ 1 s |
 | Similarity query, 10M positions | ≤ 3 s |
-| Neural inference, small net, CPU p50 | ≤ 2 ms/position |
-| Neural inference, batched corpus scan | ≥ 20k positions/s (CPU) |
-| Model load (cold) | ≤ 500 ms |
-| Training smoke test (CI, tiny dataset) | ≤ 60 s |
 | Board redraw | ≤ 16 ms |
 | Panel update (cached) | ≤ 100 ms |
+| Cached API round-trip | ≤ 50 ms |
+| WebSocket progress update | ≤ 100 ms |
 | PDF export, 40-page report | ≤ 5 s |
-| Cold start to interactive window | ≤ 1.5 s |
+| Server cold start + first interactive paint | ≤ 2.0 s |
 
 ---
 
@@ -1060,16 +949,16 @@ an explicit CI leg proving the fallback works.
 
 ### 13.1 Standard of Done (every step)
 
-1. `mypy --strict` clean for touched modules.
+1. `mypy --strict` clean for touched Python modules; `tsc --noEmit` clean for
+   touched TypeScript modules.
 2. New behaviour has tests; bug fixes begin with a failing test.
-3. `ruff check` + `ruff format` clean.
+3. `ruff check` + `ruff format` clean; `npm run lint` clean.
 4. Public docstrings (Google style); new metric in `docs/metrics.md`;
    new parameter in `docs/search.md`; new panel in `docs/user/`.
 5. No TODO without an issue reference; no commented-out code; no dead code.
 6. Hot-path changes include a benchmark and a recorded number.
-7. Visual changes include updated golden screenshots for every affected theme.
-8. Learned outputs declare `trust`, `model_id`, and update the model card if
-   numbers changed.
+7. Visual changes include updated Playwright goldens for every affected theme.
+8. API changes update the OpenAPI schema and the generated frontend types.
 
 ### 13.2 Typing and data modelling
 
@@ -1098,10 +987,6 @@ ChessObservatoryError
 │                 EngineProtocolError
 ├── StorageError → CorruptIndexError · MigrationError
 ├── BookError · TablebaseError · ProofError
-├── MLError → ModelNotFoundError · ModelIntegrityError · GateFailedError
-│             InferenceError · DeviceUnavailableError
-├── AssistantError → AssistantDisabledError · GroundingError
-│                    ProviderTimeoutError
 └── PluginError → PluginManifestError · PluginApiMismatchError
 ```
 
@@ -1116,14 +1001,12 @@ startup.
 
 ### 13.6 ADRs
 
-`docs/adr/NNNN-title.md`. Required for D1–D21 and any architectural change:
+`docs/adr/NNNN-title.md`. Required for D1–D17 and any architectural change:
 0001 own core, 0002 hybrid federation, 0003 kernel boundary, 0004 feature
-registry, 0005 AI/ML trust ladder, 0006 Linux-only, 0007 effort profiles, 0008
-QtWidgets + design system, 0009 report IR, 0010 store split (SQLite +
-Parquet), 0011 plugin API, 0012 determinism modes, 0013 book formats, 0014
-threading/parallelism, 0015 image/asset licensing, 0016 visual QA, 0017 model
-governance and parity gates, 0018 theme pack system, 0019 assistant grounding
-and privacy, 0020 training reproducibility.
+registry, 0005 evidence labels, 0006 Linux-first local web app, 0007 effort
+profiles, 0008 browser UI + design system, 0009 report IR, 0010 store split
+(SQLite + Parquet), 0011 plugin API, 0012 determinism modes, 0013 book formats,
+0014 threading/parallelism, 0015 image/asset licensing, 0016 visual QA.
 
 ### 13.7 Git
 
@@ -1141,18 +1024,18 @@ The first thing a new user runs, so it is held to the same standard as code.
 - **Never** uses `sudo`, never edits system files, never deletes user data.
   Missing system libraries produce the exact package-manager command instead.
 - Idempotent: running it twice is safe and fast.
-- Network access only for `uv` installation, `uv sync`, and user-initiated
-  model/engine downloads. No telemetry.
+- Network access only for `uv` installation, `uv sync`, `npm ci`, and
+  user-initiated engine downloads. No telemetry.
 - Exit `0` = ready to launch; non-zero = a named problem with a fix printed.
-- Ends by printing the launch command (`uv run chess-obs ui`) and the first-run
-  notes (layout, theme, ML disabled by default).
+- Ends by printing the launch command (`uv run chess-obs serve`) and the URL to
+  open (default `http://127.0.0.1:8765`), plus first-run notes (layout, theme).
 
-**Modes**: `--check` (diagnose only), `--with-ml`, `--with-train`, `--with-gpu`,
-`--with-ann`, `--all`, `--run`, `-y/--yes`, `-h/--help`.
+**Modes**: `--check` (diagnose only), `--run` (start the local server after
+setup), `-y/--yes`, `-h/--help`.
 
 **Verified by**: `bash -n`, `shellcheck`, a `--check` job in CI, and a container
-smoke test from a clean Ubuntu image (no Python, no uv) that must reach the
-launch command.
+smoke test from a clean Ubuntu image (no Python, no uv, no Node) that must reach
+the launch command.
 
 ---
 
@@ -1171,10 +1054,9 @@ launch command.
 | Proofs | independent verifier + tamper tests |
 | Eval/DNA | hand-computed fixtures, mirror invariance, goldens |
 | Book (Polyglot) | published test positions + byte-level round-trip |
-| PDF/HTML | rendered page-image goldens |
-| Model outputs | golden inference fixtures + gate reports (§6.16) |
-| Assistant text | grounded-fact bundle + stub-provider goldens |
-| UI | pytest-qt + screenshot goldens |
+| PDF/HTML | rendered page-image goldens in headless Chromium |
+| API | OpenAPI schema validation + generated client type check |
+| UI | Playwright flows + screenshot goldens |
 
 ### 14.2 Layers
 
@@ -1187,19 +1069,21 @@ launch command.
 | Chaos | kill jobs, hang engines, corrupt DB/preset, full disk, unreadable assets | no data loss; recovery path proven |
 | Fuzz | FEN/SAN/PGN/UCI lines/book/tablebase readers | no unexpected exception types |
 | Soak | 2-hour scripted session, 200 games | no leaks, no growth in RSS beyond cap |
-| UI | every panel, canonical themes, both DPIs | smoke + one interaction each |
+| API | every route, auth and error shape | contract + typecheck |
+| UI | every panel, canonical themes, 1x/2x | Playwright smoke + one interaction each |
 | Themes | all 20 packs | token, contrast, colourblind, representative-screenshot goldens |
-| ML | see §14.4 | every row in the ML table is a gate |
 
 CI legs: `pytest` (fast), `--slow`, `NUMBA_DISABLE_JIT=1`, `--fuzz`, benchmark
-compare vs `baseline.json`, import-graph guard, docs-freshness guard.
+compare vs `baseline.json`, import-graph guard, docs-freshness guard,
+`npm run typecheck`, `npm run test`, and Playwright on Chromium and Firefox.
 
 ### 14.3 Robustness requirements (non-negotiable)
 
 - **Watchdogs**: every engine call and every job has a hard timeout; kill
   escalation on shutdown.
 - **Crash recovery**: session autosave every 10 s and on every mutation;
-  restore on launch; journal file removed only after a clean exit.
+  restore after a reload or reconnect; journal file removed only after a
+  clean exit.
 - **Transactional data**: imports are resumable and idempotent; a killed import
   never leaves a half-written position row.
 - **Graceful degradation**: any single analyzer, engine, or plugin can fail
@@ -1212,32 +1096,6 @@ compare vs `baseline.json`, import-graph guard, docs-freshness guard.
 - **Reproducibility**: every analysis stores versions, params, engine ids and
   versions, seeds, and a replay command.
 
-### 14.4 Machine-learning tests
-
-Nothing learned ships on trust. Each item below is a gate, not a suggestion.
-
-| Test | What it proves |
-|------|----------------|
-| Encoding round-trip | `decode(encode(p)) == p` for piece planes, history, castling, ep, side |
-| Encoding invariance | colour mirror + 180° rotation map inputs/indices consistently |
-| Dataset leakage | train/val/test position-hash intersection is empty |
-| Dataset reproducibility | same sources + filters + seed → same manifest hash |
-| Model integrity | sha256 mismatch refuses to load, with a clear error |
-| Golden inference | fixed positions → outputs within tolerance; CPU path exact-ish (±1e-5) |
-| CPU/GPU parity | agreement ≥ 99.9 % on move choice over 10k positions; documented tolerance |
-| Calibration | ECE reported in the model card; gate fails above the configured bound |
-| Latency | p50/p99 within the §12 budget on the reference machine |
-| Ablation | removing the model returns to the classical path with no crash and no silent behaviour change |
-| Missing model | `ml.enabled=true` with no artifact → visible warning + classical fallback |
-| Gate report | every shipped model has a `GateReport` that passes the active profile |
-| Assistant grounding | prompts can only cite facts present in the `AnalysisResult`; injected fabricated numbers are rejected by the renderer |
-| Assistant offline | with no provider configured, every assistant entry point is disabled cleanly |
-
-Training code is covered only by a **smoke** test (tiny dataset, 1 epoch) plus
-unit tests for loss/shape/seed logic; full training is never CI work.
-
----
-
 ## 15. Phases
 
 ---
@@ -1246,46 +1104,51 @@ unit tests for loss/shape/seed logic; full training is never CI work.
 *4–5 days · Gate: Linux CI green on a real (empty) project; `./setup.sh --check` diagnoses a clean machine correctly*
 
 1. Repo hygiene: `safe.directory`, `.gitattributes` (LF), initial commit.
-2. `uv init --lib`, `src/` layout, pyproject (hatchling), version from package.
+2. `uv init --lib`, `src/` layout, pyproject (hatchling), version from package;
+   `web/` workspace with Vite + React + TypeScript.
 3. **`setup.sh`** — the single entry point for a fresh machine, shipped in this
    phase and treated as product code:
-   - Detects Linux, Python ≥ 3.14, `uv`, the Qt/X11/Wayland runtime libraries,
-     the display server, and optional GPU; prints the exact `sudo` command for
-     anything it may not install itself.
-   - Installs `uv` on request, then runs `uv sync` with the chosen extras
-     (`[ml]`, `[train]`, `[gpu]`, `[ann]`).
-   - Verifies the environment by importing the package and running
-     `chess-obs doctor`; degrades gracefully while those do not exist yet.
-   - Modes: `--check` (diagnose only), `--with-*`, `--all`, `--run`, `-y`.
+   - Detects Linux, Python ≥ 3.14, `uv`, Node 22 LTS and `npm`; prints the exact
+     package-manager command for anything it may not install itself.
+   - Installs `uv` on request, then runs `uv sync` and `npm ci`.
+   - Verifies the environment by importing the package, building the frontend,
+     starting the ASGI app in-process, and running `chess-obs doctor`; degrades
+     gracefully while those do not exist yet.
+   - Modes: `--check` (diagnose only), `--run`, `-y`.
    - Idempotent, no `sudo`, no system edits, no data deletion; every failure
      names the problem and the fix. Ends by printing
-     `uv run chess-obs ui` — the command that opens the workspace.
+     `uv run chess-obs serve` and the URL to open.
    - Tested by `bash -n`, `shellcheck`, a `--check` run in CI, and a container
      smoke test from a clean image.
 4. Asset licensing ledger (`assets/LICENSES.md`) — pieces, icons, fonts, the 20
-   theme packs and their upstream palettes, ECO data, sample PGNs, and (later)
-   model weights. CI fails on an unlisted asset.
-5. Dependencies — runtime: `pyside6>=6.12`, `numpy>=2.3`, `pyarrow>=17`
-   (Parquet corpus shards); optional `[jit]`: `numba>=0.68`; `[dev]`: pytest,
-   pytest-qt, pytest-benchmark, pytest-cov, pytest-xdist, hypothesis,
-   python-chess, networkx, ruff, mypy, pre-commit, pyinstaller.
+   theme packs and their upstream palettes, ECO data, and sample PGNs. CI fails
+   on an unlisted asset.
+5. Dependencies — backend: `fastapi`, `uvicorn[standard]`, `numpy>=2.3`,
+   `pyarrow>=17` (Parquet corpus shards); optional `[jit]`: `numba>=0.68`;
+   `[dev]`: pytest, pytest-benchmark, pytest-cov, pytest-xdist, hypothesis,
+   python-chess, networkx, ruff, mypy, pre-commit. Frontend: react, react-dom,
+   typescript, vite, vitest, @playwright/test, eslint, prettier.
 6. Tooling: ruff (100 cols, isort, bugbear, pyupgrade), mypy strict, pytest
-   markers (`slow`, `ui`, `bench`, `fuzz`, `chaos`), `--strict-markers`.
-7. Smoke tests: import package; open a `QMainWindow` offscreen; assert PySide6
-   and numpy versions.
-8. ADRs 0001–0020 stubs with real content for 0001–0005, 0017, 0018.
+   markers (`slow`, `ui`, `bench`, `fuzz`, `chaos`), `--strict-markers`;
+   `tsc --noEmit`, eslint, prettier, Vitest and Playwright.
+7. Smoke tests: import package; call `/api/v1/health` through the ASGI test
+   client; build the frontend; assert Python, Node and dependency versions.
+8. ADRs 0001–0016 stubs with real content for 0001–0005, 0008 and 0016.
 9. `errors.py`, `logging.py` (rotating file + console), `config.py`,
    `serialization.py` — small but real, with tests for precedence and
    round-trip.
-10. CI: ubuntu-only; jobs: lint, mypy, unit, property, differential,
-    ui(offscreen), bench-smoke, docs-freshness, import-graph, `shellcheck
-    setup.sh`, and `NUMBA_DISABLE_JIT=1`.
+10. CI: ubuntu-only; jobs: backend lint, frontend lint, mypy, typecheck, unit,
+    property, differential, api, ui/e2e, bench-smoke, docs-freshness,
+    import-graph, `shellcheck setup.sh`, `npm run build`, and
+    `NUMBA_DISABLE_JIT=1`.
 11. Fixtures skeleton + `conftest.py` factories (`pos(fen)`, `game(pgn)`).
-12. Import-graph guard tests (PySide6 only in `ui`, `python-chess`/`networkx`
-    only in tests).
+12. Import-graph guard tests (FastAPI only in `server`, `python-chess`/`networkx`
+    only in tests; `web/` never imports Python).
 
-**Gate**: all CI jobs green; window opens offscreen; doctor runs; ADRs merged;
-`./setup.sh` and `./setup.sh --check` both behave correctly on a clean machine.
+**Gate**: all CI jobs green; server health endpoint answers; the first page
+renders headlessly; doctor runs; ADRs merged; `./setup.sh` and
+`./setup.sh --check` both behave correctly on a clean machine.
+
 
 ---
 
@@ -1459,46 +1322,53 @@ orphans; every skipped analyzer is reported with a reason.
 ---
 
 ### Phase 6 — UI Foundation: Design System, Shell, Board
-*16–22 days · Gate: designed, dockable, preset-driven workspace*
+*16–22 days · Gate: designed, dockable, preset-driven web workspace*
 
-1. `design/tokens.py` → generated QSS + `QPalette` + chart palette + icon
+1. `web/src/design/tokens.ts` → CSS custom properties, chart palette and icon
    tints; density modes; the base token set that theme packs override.
-2. `design/theme_packs/`: the **20 shipped themes** (§10.2) as TOML packs with
+2. `web/src/design/themes/`: the **20 shipped themes** (§10.2) as JSON packs with
    inheritance, plus 10 board palettes; validator with token-completeness,
    contrast, and colourblind-simulation tests.
-3. `design/theme.py`: runtime switching without restart; per-preset theme
+3. `web/src/design/theme.ts`: runtime switching without reload; per-preset theme
    binding; theme browser with live preview tiles; custom theme editor with
    import/export; print/PDF palette mapping.
-4. `design/motion.py`: animation primitives honouring the disable flag.
-5. `components/`: the full library of §10.3, each with a showcase page and a
-   pytest-qt test.
-6. `ui/app.py`: bootstrap, HiDPI, font loading (bundled Inter/JetBrains Mono),
-   global exception hook, splash, cold-start budget.
-7. `bus.py`: typed signal bus; explicit injection.
-8. `main_window.py`: docks, generated `View` menu, command palette, and the
-   **Analysis bar** — effort-profile selector (Quick/Standard/Deep/Exhaustive/
-   Proof), time-budget slider, engine selector(s), `Reproducible` badge,
-   progress and cancel. Status bar shows engine, effort, cache, and the
-   skipped-analyzer count.
-9. Panel registry + `AnalysisPanel` base (busy/empty/error states, declared
-   analyzer requirements, `min_refresh_ms`).
-10. Presets with versioned JSON, save/restore, corrupt-layout recovery.
-11. `board/`: `BoardWidget` + overlays + piece sets + drag/click + promotion +
-    coordinates + cached pixmaps (§10.4).
-12. `charts/`: the chart renderer + graph view (§10.5) with token styling.
-13. `session.py`: autosave/restore of layout, files, notebook, boards.
-14. Models: moves, variations, findings, notebook (`QAbstractItemModel`).
-15. Visual QA harness: screenshot goldens (1x/2x, canonical themes), `--screenshot`
-    CLI, gallery baseline; theme matrix from §10.8.
+4. `web/src/design/motion.ts`: animation primitives honouring the disable flag
+   and `prefers-reduced-motion`.
+5. `web/src/components/`: the full library of §10.3, each with a component
+   gallery entry, a Vitest test and a Playwright interaction smoke test.
+6. `web/src/app/`: bootstrap, bundled font loading, error boundary, loading
+   shell, cold-start budget; generated typed API client from the OpenAPI schema.
+7. `web/src/api/`: typed HTTP client and WebSocket job channel; reconnect and
+   cancellation handling.
+8. App shell: resizable, dockable panels, generated `View` menu, command
+   palette, and the **Analysis bar** — effort-profile selector (Quick/Standard/
+   Deep/Exhaustive/Proof), time-budget slider, engine selector(s),
+   `Reproducible` badge, progress and cancel. Status bar shows engine, effort,
+   cache, and the skipped-analyzer count.
+9. Panel registry + `AnalysisPanel` base (busy/empty/error/stale states,
+   declared analyzer requirements, `min_refresh_ms`).
+10. Presets with versioned JSON stored through the server config API,
+    save/restore, corrupt-layout recovery.
+11. `web/src/board/`: `BoardCanvas` + overlays + piece sets + pointer drag/click
+    + promotion + coordinates + cached layers (§10.4).
+12. `web/src/charts/`: the chart renderers + graph view (§10.5) with token
+    styling and deterministic backend-supplied layout.
+13. `web/src/app/session.ts`: autosave/restore of layout, files, notebook, open
+    boards through the API.
+14. Client-side stores for moves, variations, findings and notebook; no custom
+    chess rules or metric computation in the browser.
+15. Visual QA harness: Playwright screenshot goldens (1x/2x, canonical themes),
+    `chess-obs screenshot` CLI, gallery baseline; theme matrix from §10.8.
 16. Accessibility pass: focus rings, tab order, accessible names, contrast
-    audit.
+    audit, reduced-motion behaviour.
 17. First real panel: Evaluation (uses Phase 4 features even without search),
     proving the vertical slice end-to-end.
 
-**Gate**: shell launches under 1.5 s; all 20 themes pass token/contrast/
-colourblind validation; canonical-theme goldens match; presets (including their
-theme and board palette) restore after restart; no GUI-thread block > 50 ms;
-evaluation panel works with a bare FEN.
+**Gate**: server + first interactive paint under 2 s; all 20 themes pass token/
+contrast/colourblind validation; canonical-theme goldens match; presets
+(including their theme and board palette) restore after restart; no request
+handler blocks > 50 ms; evaluation panel works with a bare FEN.
+
 
 ---
 
@@ -1576,7 +1446,7 @@ panels match goldens; budgets met.
    reports.
 6. UI: Graph panel — interactive graph, focus+context, click node → board
    highlight, edge filters by type, "what breaks if this piece goes".
-7. Report foundation: `ReportDocument` + markdown/HTML/**PDF (QPdfWriter)**
+7. Report foundation: `ReportDocument` + markdown/HTML/**PDF (headless Chromium)**
    renderers with the first sections (summary, eval decomposition, DNA,
    geometry, graph figures); export from every panel.
 8. Tests: algorithm parity vs `networkx` on ≥ 1,000 random positions;
@@ -1598,7 +1468,7 @@ goldens; `v0.1.0` tagged after the Phase 9 gate review.
    piece, overloaded defender.
 2. `Motif(kind, squares, pieces, severity, evidence)`; shared evidence format.
 3. `tactics/dependencies.py`: duty resolution — "defends X, guards square Y,
-   blocks Z", critical vs optional duties, the dependency chain narrative.
+   blocks Z", critical vs optional duties, and the dependency chain.
 4. `tactics/latent.py`: motifs that appear after a preparatory move (top-K
    children of a shallow search), with the triggering move recorded.
 5. `tactics/verify.py`: every reported combination verified by search to a
@@ -1633,7 +1503,7 @@ goldens; `v0.1.0` tagged after the Phase 9 gate review.
    consequences; integrates with the graph view.
 6. Tests: 20 reference structures with expected classifications; transition
    graph invariants (acyclic in pawn-count, edge legality); determinism.
-7. Narrative sentences in `explain.py` for each pawn feature.
+7. Explanation sentences in `explain.py` for each pawn feature.
 
 **Gate**: reference structures correct; transition graph usable in the UI.
 
@@ -1709,7 +1579,7 @@ without new panel-base code.
    restore, corruption recovery.
 5. `store/corpus.py`: the `Corpus` abstraction (§6.12) over SQLite, Parquet,
    PGN streams, and fixtures.
-6. `opening/eco.py`: ECO table from an openly licensed dataset; longest-prefix
+6. `opening/eco.py`: ECO table from openly licensed data; longest-prefix
    matching; UI display in game/move panels.
 7. `opening/book_format.py`: `COB` reader/writer/validator + checksums.
 8. `opening/polyglot.py`: reader against the published spec; byte-level and
@@ -1730,108 +1600,35 @@ books validate; ECO matches reference.
 
 ---
 
-### Phase 15 — Learning Infrastructure
-*10–14 days · Gate: a tiny model trains reproducibly, loads through ONNX, and a bad artifact is refused*
-
-1. `ml/encoding/`: board planes (12 piece planes + side, castling, ep, halfmove,
-   repetition/history), perspective flipping, move index maps (from/to/promo)
-   with legal-move masking. Tests: round-trip, colour-mirror and rotation
-   invariance, index stability across versions.
-2. `ml/datasets/`: builders from store corpora, self-play, and engine labels;
-   manifests with sha256 + provenance + license; deterministic, stored splits;
-   leakage and reproducibility tests.
-3. `ml/training/`: config-driven loop — seeds, deterministic flags, checkpoint
-   and resume, local metric logs (no telemetry), CPU/GPU, tiny-dataset smoke.
-4. `ml/inference/`: `InferenceBackend` protocol; ONNX Runtime backend (CPU +
-   optional CUDA/ROCm providers), warmup, bounded batch queue, thread safety,
-   model load/unload, clear failure when the artifact or provider is missing.
-5. `ml/models/`: registry, `registry.toml`, model-card schema, checksum
-   verification, explicit user-initiated download, integrity errors (§6.16).
-6. `ml/gates/`: `GateReport` runners — parity vs classical, calibration (ECE),
-   latency p50/p99, ablation, CPU/GPU agreement — with named threshold profiles.
-7. `ml/selfplay/`: generator over the own engine (MCTS arrives in Phase 17),
-   labelling, storage, resumable.
-8. Trust plumbing: `core/trust.py`, `trust` on findings/metrics, trust badge
-   component, `Verified only` / `Hide learned` filters wired through services.
-9. CLI: `chess-obs models list|verify|download|card`, `chess-obs datasets
-   build`, `chess-obs train smoke|run`.
-10. Config: `ml.enabled`, device, batch size, model overrides, per-model
-    disable; full test suite runs green with `ml.enabled=false`.
-11. Optional extras: `[ml]` (onnxruntime), `[train]` (torch), `[gpu]`.
-12. Docs: `docs/models.md`, model-card template, training reproducibility guide.
-
-**Gate**: two identical smoke trainings produce the same manifest and artifact
-hash; ONNX loads and runs; a corrupted artifact is refused with
-`ModelIntegrityError`; the whole suite passes with ML disabled.
-
----
-
-### Phase 16 — Position Similarity and Comparison Workspace
-*12–18 days · Gate: 1M-position query < 1 s, recall ≥ 0.99; embeddings optional*
+### Phase 15 — Position Similarity and Comparison Workspace
+*12–18 days · Gate: 1M-position query < 1 s, recall ≥ 0.99*
 
 1. `similarity/index.py`: `VectorIndex` protocol with `BruteForceIndex`
    (reference) and `BucketedIndex` (pawn hash → material signature → exact
    scan).
-2. `similarity/embeddings.py`: a small self-supervised embedding model trained
-   on corpus positions (Phase 15 infrastructure); exposes a `DistanceMetric`
-   that is **additive** to the explicit-feature metrics, never a replacement.
-3. `similarity/ann.py`: optional HNSW/faiss adapter behind the index protocol;
-   exact fallback always available and used in tests as the oracle.
-4. `similarity/query.py`: weighted multi-criteria queries (structure, king
-   safety, mobility, tension, material, and optionally embedding distance) with
+2. `similarity/query.py`: weighted multi-criteria queries over the explicit
+   feature vector (structure, king safety, mobility, tension, material) with
    per-dimension explanations of *why* each match ranked.
-5. Transposition awareness: exact-key dedupe, transposition grouping.
-6. UI: Similarity panel — query from the current position, thumbnails, "surprise
-   me" (max distance), save as collection; open a result in a comparison board.
-7. Multi-board comparison workspace scaffolding (two boards, linked navigation,
-   shared overlays); expanded to N boards in Phase 20.
-8. CLI: `chess-obs similar`, `chess-obs build-index`, `--metric features|embedding`.
-9. Tests: bucketed vs brute-force equivalence (recall ≥ 0.99 of true top-k for
-   k ≤ 100 on 100k vectors), embedding determinism, ANN vs exact agreement,
-   1M benchmark, index rebuild and corruption recovery.
+3. Distance metrics: normalized feature distances, with the weight vector and
+   normalization constants versioned and documented; a change to any weight
+   requires a new metric version.
+4. Transposition awareness: exact-key dedupe, transposition grouping.
+5. UI: Similarity panel — query from the current position, sorted result
+   thumbnails with the per-dimension breakdown, "surprise me" (max distance),
+   save as collection; open a result in a comparison board.
+6. Multi-board comparison scaffolding (two boards, linked navigation, shared
+   overlays); expanded to N boards in Phase 18.
+7. CLI: `chess-obs similar`, `chess-obs build-index`.
+8. Tests: bucketed vs brute-force equivalence (recall ≥ 0.99 of true top-k for
+   k ≤ 100 on 100k vectors), distance symmetry and identity-of-indiscernibles,
+   weight-version replay, 1M benchmark, index rebuild and corruption recovery.
 
-**Gate**: budget met; recall proven; embedding metric is clearly optional and
-labelled `LEARNED`; comparison board matches goldens.
-
----
-
-### Phase 17 — Learned Evaluation and Search Guidance
-*14–20 days · Gate: one model passes the parity profile; ablation is clean*
-
-1. `learned/eval_nn.py`: NNUE-style net with incremental accumulator updates
-   (or a small CNN baseline where incremental updates are not feasible), input
-   spec shared with `ml/encoding/`, CPU latency budget from §12.
-2. Hybrid evaluation: classical terms **plus** a learned residual. The
-   decomposition shows `learned.residual` as its own labelled term, with an
-   ablation toggle that removes it and re-runs the same analysis for comparison.
-3. `learned/policy.py`: policy head for move ordering; maps policy indices to
-   legal moves, ignores illegal/missing entries without failing.
-4. MCTS mode (experimental tier): PUCT using policy + value, same
-   `SearchResult` shape and the same trace instrumentation; deterministic with
-   node limits and a fixed seed on a single thread.
-5. Training: supervised labels from deepening search + self-play; curriculum;
-   checkpoint selection by gate metrics, not by loss alone.
-6. Gates before any default change: Elo vs classical at fixed nodes, nodes-to-
-   depth improvement, calibration, CPU latency, ablation, determinism envelope.
-7. Registry integration: `eval.backend`, `policy.enabled`, `mcts.*`, `ml.device`
-   appear automatically in CLI, UCI `setoption`, settings UI, and docs.
-8. UCI server: expose eval backend, model id, and MCTS options so external tools
-   and tournaments can test us.
-9. UI: Model panel (installed models, cards, gate reports, device, latency,
-   memory), eval panel shows the learned residual with a trust badge, and the
-   settings page is generated from the parameter registry.
-10. Experiments: every model change ships `docs/experiments/NNNN-*.md` with the
-    gate report and ablation.
-11. Tests: golden inference, incremental accumulator == full recompute, policy
-    legality handling, determinism envelope, ablation fallback, latency p50/p99.
-
-**Gate**: one model passes the parity profile on the reference machine; the
-classical path is still the default until then; ablation clean; no silent
-upgrade path exists (model id is in every reproducibility record).
+**Gate**: budget met; recall proven; every match explains which dimensions
+drove it; comparison board matches goldens.
 
 ---
 
-### Phase 18 — Endgame Laboratory, Fortresses, Proofs
+### Phase 16 — Endgame Laboratory, Fortresses, Proofs
 *20–26 days · Gate: 4-man tables verified; all tamper tests rejected*
 
 1. `endgame/tb_format.py`: compact table format (header, metric DTM/DTZ,
@@ -1844,10 +1641,10 @@ upgrade path exists (model id is in every reproducibility record).
    depth, internal consistency (win count vs winning moves).
 4. `endgame/probe.py`: own TB + optional Syzygy adapter; WDL/DTM/DTZ, best-move
    classification, zugzwang detection, insufficient-material logic.
-5. `endgame/fortress.py`: fortress candidates (structure patterns, blockade,
-   opposite-coloured bishops, stalemate resources, perpetual check), plus
-   learned candidate generation (Phase 17/21) — **every** candidate, derived or
-   learned, is verified by bounded proof search before being claimed.
+5. `endgame/fortress.py`: fortress candidates from structure patterns,
+   blockade, opposite-coloured bishops, stalemate resources and perpetual
+   check. **Every** candidate is verified by bounded proof search before being
+   claimed; a candidate that cannot be verified is reported as unproven.
 6. `endgame/explorer.py`: modify one piece → outcome delta table (uses Phase 12
    edits).
 7. `proof/tree.py` + `proof/build.py`: AND/OR tree for forced mates/wins within
@@ -1865,7 +1662,7 @@ reproducible from CLI.
 
 ---
 
-### Phase 19 — Autopsy, Genealogy, Full Reports
+### Phase 17 — Autopsy, Genealogy, Full Reports
 *14–18 days · Gate: documented findings on 10 reference games*
 
 1. `autopsy/events.py` + `rules.py`: per-ply pipeline and explicit,
@@ -1873,14 +1670,13 @@ reproducible from CLI.
    broken defensive relationship, surrendered critical square, first missed
    tactic, draw→hard transition, decisive transition.
 2. Each event carries evidence (ply, feature deltas, motif, line).
-3. `autopsy/narrative.py`: ordered reconstruction rendered by the shared
-   renderer (no hand-written prose). Optional learned enrichment: difficulty per
-   move and blunder-risk bands (Phase 21), always with confidence intervals and
-   a `LEARNED` label.
+3. `autopsy/reconstruction.py`: ordered reconstruction rendered by the shared
+   renderer (no hand-written prose); every sentence is generated from the
+   event's evidence fields.
 4. `genealogy/cluster.py` + `families.py`: opening positions clustered by
-   fingerprint (with an optional embedding distance from Phase 16, shown
-   separately); families → resulting structures → typical endgames; queries
-   like "which openings produce an IQP".
+   fingerprint distance (Phase 7) and structural similarity (Phase 15);
+   families → resulting structures → typical endgames; queries like "which
+   openings produce an IQP".
 5. Report content: all sections of §11, with figures (boards, charts, graphs),
    captions, and the methods bibliography.
 6. UI: Autopsy panel (game timeline, event markers on board and move list,
@@ -1892,18 +1688,19 @@ reproducible from CLI.
    pagination goldens (tables splitting, long captions).
 
 **Gate**: reference findings reproduced; exports stable; timeline navigation
-fluid.
+fluid; every event links to the feature deltas that produced it.
 
 ---
 
-### Phase 20 — Search Observatory, Workspace Modes, Notebook
+### Phase 18 — Search Observatory, Workspace Modes, Notebook
 *12–16 days · Gate: live and replayable search inspection works end-to-end*
 
 1. Search trace pipeline: bounded in-memory trace + optional on-disk trace for
    replay; sampling policy documented.
-2. `ui/panels/search_observatory.py`: live tree growth, node counts, cutoffs,
-   TT hit rate, PV changes over time, branching factor, eval fluctuation,
-   most-examined positions, time distribution; pause/resume/inspect.
+2. `web/src/panels/search_observatory.tsx`: live tree growth, node counts,
+   cutoffs, TT hit rate, PV changes over time, branching factor, eval
+   fluctuation, most-examined positions, time distribution; pause/resume/
+   inspect, fed by the WebSocket job channel.
 3. Search-tree explorer: reuse graph view; depth layers, cutoff colouring,
    node detail panel (position, score, bounds, TT state).
 4. Multi-board comparison workspace: N boards with synchronized navigation,
@@ -1916,56 +1713,15 @@ fluid.
    goldens for all modes.
 
 **Gate**: observatory usable on a live 60-second search; all workspace modes
-golden-tested.
+golden-tested; trace streaming never exceeds the progress-update budget.
 
 ---
 
-### Phase 21 — Learned Perception Labs
-*12–18 days · Gate: each lab passes calibration and refusal tests*
-
-**Scope note:** the set is fixed. The motif classifier was adopted earlier; the
-six labs approved on 2026-11-23 are difficulty, human-likeness, board-image
-recognition, style profiling, puzzle generation, and blunder-risk prediction.
-Learned book, coach mode, engine-assistance detection, and personal models are
-**not built**. Nothing in this phase ships without a model card and a gate
-report.
-
-1. **Motif classifier** (`learned/motif_clf.py`): trained on auto-labelled
-   motifs that were verified by search. Runs as a second opinion beside the
-   derived detectors, ranked by confidence, never suppressing a derived motif.
-2. **Difficulty estimation** (`learned/difficulty.py`): per-position difficulty
-   from move uniqueness, complexity, and model signal; calibrated against a
-   labelled puzzle set; shown with a confidence band.
-3. **Human-likeness** (`learned/human_like.py`): optional Maia integration —
-   "what a 1200/1600/2000 player most likely plays", clearly labelled
-   `LEARNED` and never used for objective evaluation.
-4. **Board-image recognition** (`learned/vision.py`): paste a screenshot or
-   diagram, detect the grid and pieces, then require manual confirmation before
-   the position is used. Failure is expected and handled gracefully.
-5. **Player style profiling** (`learned/style.py`): embeddings over corpus games
-   → style axes (aggression, solidity, tacticality, opening breadth) with
-   per-axis evidence; compare two players.
-6. **Puzzle generation** (`learned/puzzles.py`): positions with a unique winning
-   line, calibrated difficulty, export to PGN/JSON; uniqueness verified by
-   search, never assumed.
-7. **Opening repertoire recommendation** (`learned/repertoire.py`): rank lines by
-   style, level, and measured results; every recommendation shows the features
-   and statistics behind it.
-8. **Blunder-risk prediction** (`learned/blunder.py`): trained on human games;
-   surfaced in the autopsy as a heuristic with an explicit confidence interval.
-9. Tests: calibration, refusal cases, privacy (no uploads, paths redacted),
-   provenance, and a hard rule that no lab can overwrite a derived finding.
-
-**Gate**: every lab above has a model card, a gate report, a fixture set, and a
-documented failure mode; the four dropped capabilities do not exist in the code.
-
----
-
-### Phase 22 — Wild Labs A: Dynamics
+### Phase 19 — Wild Labs A: Dynamics
 *10–14 days · Gate: each lab produces verified, explainable output*
 
 1. **Chess Entropy**: distribution of outcomes over a bounded sample of
-   continuations; constrained-freedom measure; entropy curves vs depth.
+   continuations; restricted-freedom measure; entropy curves vs depth.
 2. **Sacrifice Laboratory**: systematic sacrifice search (material given for
    initiative/king exposure/long-term recovery), verified by search, ranked by
    compensation components.
@@ -1983,7 +1739,7 @@ documented failure mode; the four dropped capabilities do not exist in the code.
 
 ---
 
-### Phase 23 — Wild Labs B: Economy, History, Mathematics
+### Phase 20 — Wild Labs B: Economy, History, Mathematics
 *12–16 days · Gate: novelty and archaeology queries return provenance*
 
 1. **The Exchange Economy**: position-specific piece values derived from
@@ -2010,39 +1766,7 @@ every claim.
 
 ---
 
-### Phase 24 — Assistant Layer
-*10–14 days · Gate: assistant disabled by default; grounded output only*
-
-1. `assistant/adapter.py`: providers — disabled (default), local model (llama.cpp
-   / ONNX LLM), or an OpenAI-compatible endpoint. Explicit configuration; keys
-   never written to logs; a network indicator appears in the status bar while a
-   request is in flight.
-2. `assistant/grounding.py`: builds a **fact bundle** from the current
-   `AnalysisResult` (findings, metrics, lines, model cards, trust labels). The
-   assistant may only cite facts in the bundle. Numbers in the output are
-   validated against the bundle and rejected if invented.
-3. Prompt templates per task: explain this position, explain this move, compare
-   two positions, summarise this autopsy, draft a report section. Templates are
-   versioned and tested with golden outputs on a stub provider.
-4. Explanation panel: ask/answer with citations; clicking a citation jumps the
-   board to the evidence. Answers are labelled `NARRATIVE` and visually distinct
-   from computed results.
-5. Report drafting: generate `NARRATIVE` sections with citations; the author
-   accepts, edits, or rejects; a diff view shows exactly what was added.
-6. Privacy and control: local-first, redaction of file paths and personal data,
-   per-request confirmation when a remote provider is configured, full
-   conversation deletion.
-7. Tests: grounding rejection, fabricated-number rejection, offline-disabled
-   behaviour, prompt-injection resistance, provider timeout, cache determinism
-   at temperature 0.
-
-**Gate**: with the assistant disabled (default) nothing changes anywhere; with a
-local model, every sentence cites a real finding; the fabrication tests fail
-closed.
-
----
-
-### Phase 25 — Hardening, Plugins, Packaging, v1.0
+### Phase 21 — Hardening, Plugins, Packaging, v1.0
 *14–20 days · Gate: v1.0 checklist*
 
 1. **Performance pass 2**: whole-app profiling under a scripted session;
@@ -2057,22 +1781,22 @@ closed.
 5. **Plugin API**: finalise `plugins/api.py`, manifest schema, permissions
    dialog, conformance suite, example plugin (a tiny custom analyzer) shipped
    in `examples/plugins/`.
-6. **Packaging**: AppImage build + smoke test (launch, open PGN, analyze,
-   export PDF); optional Flatpak manifest; desktop file, icons, MIME
-   associations for `.pgn` and `.cob`. All 20 themes ship inside the bundle; no
-   model weights do (explicit download only).
-7. **Model and theme governance check**: every shipped model has a passing gate
-   report; every theme passes validation; `ml.enabled=false` session still
-   completes the full scripted run.
+6. **Packaging**: Python wheel with the prebuilt static frontend included; a
+   `chess-obs serve` smoke test (start server, open PGN, analyze, export PDF);
+   optional Docker image; `.deb`/`.rpm` wrappers generated from the wheel if
+   useful. No native desktop toolkit and no platform-specific desktop
+   packaging. All 20 themes ship inside the bundle.
+7. **Theme governance check**: every shipped theme passes validation, and a
+   fresh profile completes the full scripted run on each canonical theme.
 8. **Docs**: user guide per panel, "reading a report" guide, architecture doc,
-   generated metrics/search references, model and theme guides, tutorial with
-   gallery screenshots, diagnostics guide.
+   generated metrics/search references, theme guide, tutorial with gallery
+   screenshots, diagnostics guide.
 9. **Onboarding**: sample PGNs, demo workspace, 5-minute tour.
 10. **Release**: changelog, `v1.0.0`, checksums, known-limitations document.
 
-**Gate**: AppImage launches and completes the full scripted session on X11 and
-Wayland; all budgets met; no P1/P2 issues; docs reviewed by someone who did not
-write them.
+**Gate**: the wheel installs into a clean environment and completes the full
+scripted session in Chromium and Firefox; all budgets met; no P1/P2 issues;
+docs reviewed by someone who did not write them.
 
 ---
 
@@ -2087,20 +1811,18 @@ write them.
 | **v0.1.0** | **Instrument**: designed workspace, 20 themes, board, eval/DNA/geometry/graph panels, PDF export | 6, 9 | 99–134 |
 | **v0.2.0** | **Tactics + pawn labs** | 10–11 | 119–160 |
 | **v0.3.0** | **What-if, exchange, horizon, complexity, criticality** | 12–13 | 143–192 |
-| **v0.4.0** | **Scale + learning base**: corpus, ECO, book, ML infrastructure, similarity | 14–16 | 177–240 |
-| **v0.5.0** | **Learning**: neural eval, policy guidance, MCTS, parity gates | 17 | 191–260 |
-| **v0.6.0** | **Theory**: tablebases, fortresses, proofs | 18 | 211–286 |
-| **v0.7.0** | **Narrative**: autopsy, genealogy, full reports | 19 | 225–304 |
-| **v0.8.0** | **Observatory**: search inspection, workspace modes, notebook | 20 | 237–320 |
-| **v0.9.0** | **Perception labs** (the six approved) | 21 | 249–338 |
-| **v0.10.0** | **Dynamics + history/mathematics labs** | 22–23 | 271–368 |
-| **v1.0.0** | **Complete**: assistant layer, hardening, plugins, packaging | 24–25 | 295–402 |
+| **v0.4.0** | **Scale**: corpus, ECO, book, similarity | 14–15 | 167–226 |
+| **v0.5.0** | **Theory**: tablebases, fortresses, proofs | 16 | 187–252 |
+| **v0.6.0** | **Reconstruction**: autopsy, genealogy, full reports | 17 | 201–270 |
+| **v0.7.0** | **Observatory**: search inspection, workspace modes, notebook | 18 | 213–286 |
+| **v0.8.0** | **Dynamics labs** | 19 | 223–300 |
+| **v0.9.0** | **Economy, history and mathematics labs** | 20 | 235–316 |
+| **v1.0.0** | **Complete**: hardening, plugins, packaging | 21 | 249–336 |
 
-Honest reading: this is a **multi-year solo effort** (~295–405 focused days) —
-about 1.5–2 years full-time, longer part-time. Every release from v0.1 is usable,
-which is deliberate. The compressible parts are the perception labs (21), wild
-labs (22–23), the assistant layer (24), and tablebase depth (18); everything else
-is load-bearing for the rest.
+Honest reading: this is a **multi-year solo effort** (~250–340 focused days) —
+about 1.5 years full-time, longer part-time. Every release from v0.1 is usable,
+which is deliberate. The compressible parts are the wild labs (19–20) and
+tablebase depth (16); everything else is load-bearing for the rest.
 
 ---
 
@@ -2109,29 +1831,22 @@ is load-bearing for the rest.
 | # | Risk | L | I | Mitigation |
 |---|------|---|---|------------|
 | R1 | Pure-Python search depth/strength | H | M | Kernel boundary; depth 8–12 is enough for an instrument; strength is not the product |
-| R2 | Scope: 26 phases, no deferral | H | H | Usable releases from v0.1; gates enforced; effort re-estimated each milestone |
+| R2 | Scope: 22 phases, no deferral | H | H | Usable releases from v0.1; gates enforced; effort re-estimated each milestone |
 | R3 | "Numbers theatre" — metrics nobody trusts | M | H | Every metric: doc, unit, fixture, symmetry test, explanation sentence, golden review |
 | R4 | Counterfactual semantics fuzziness | H | M | `LegalityReport` + explicit "undefined" language; never imply illegal states are legal |
 | R5 | Multi-engine zoo (quirks, hangs, crashes) | H | M | Quirk flags + `FakeEngine` matrix; watchdogs; kill escalation; auto-restart |
 | R6 | UI becomes the program | M | H | `services/` only; import-graph tests; CLI parity requirement |
-| R7 | Visual ambition outruns maintainability | M | H | Design tokens + component library + screenshot goldens; no bespoke painting outside approved components |
+| R7 | Visual ambition outruns maintainability | M | H | Design tokens + component library + Playwright goldens; no bespoke painting outside approved components |
 | R8 | PDF layout engine complexity | M | M | Narrow scope (A4/Letter, sections, figures, tables); page-image goldens; no absolute positioning APIs |
 | R9 | Tablebase time/disk | M | M | ≤ 4-man generation; resumable; disk preflight; 5-man probe-only |
 | R10 | Golden fixtures ossify bugs | M | M | Reviewed updates + human plausibility pass at each milestone |
-| R11 | Wayland/X11 divergence | M | L | Manual checklist per release; no global positioning; test fractional scaling |
-| R12 | Cache staleness → wrong analyses | M | H | Version+params+model in key; explicit invalidation tests; stale badge in UI |
-| R13 | Unlicensed assets (pieces/fonts/themes/data/weights) | M | H | `assets/LICENSES.md` ledger; CI check that every asset and model has an entry |
+| R11 | Browser divergence (Chromium/Firefox, zoom, fonts) | M | M | Two-browser Playwright matrix; bundled fonts; fixed viewports; documented manual checklist |
+| R12 | Cache staleness → wrong analyses | M | H | Version+params in key; explicit invalidation tests; stale badge in UI |
+| R13 | Unlicensed assets (pieces/fonts/themes/data) | M | H | `assets/LICENSES.md` ledger; CI check that every asset has an entry |
 | R14 | Plugin API churn before v1.0 | M | M | API versioning from day one; conformance suite; only stabilize at v1.0 |
 | R15 | GPL contamination from external engines | L | H | Never bundle; separate processes; license display; our code stays MIT |
-| R16 | ML erodes trust ("is this real or guessed?") | M | H | Trust labels on every output; filters; ablation; classical default; model cards in reports |
-| R17 | Silent model regressions | M | H | Model hash in every reproducibility record; no auto-update; gate reports required |
-| R18 | GPU nondeterminism breaks reproducibility | H | M | CPU default; explicit determinism envelope per model; GPU marked `HW_DEPENDENT`; never in `Proof` mode |
-| R19 | Training cost and hardware access | M | M | Small models first; CPU-first inference; GPU optional; gates before scale-up |
-| R20 | Assistant hallucination | M | H | Grounding to a fact bundle; numeric validation; `NARRATIVE` label; disabled by default |
-| R21 | 20-theme maintenance burden | M | M | Pack inheritance; automated token/contrast/colourblind tests; bounded golden matrix |
-| R22 | ML dependency churn (torch, onnxruntime, providers) | M | M | Inference behind a protocol; torch train-only; versions pinned; classical fallback tested |
-| R23 | Dataset/weight licensing surprises | M | M | Provenance manifests; openly licensed sources only; license shown at download |
-| R24 | Perception-lab scope creep | M | M | Phase 21 has a fixed six-lab scope; anything else is a new decision and a new phase |
+| R16 | 20-theme maintenance burden | M | M | Pack inheritance; automated token/contrast/colourblind tests; bounded golden matrix |
+| R17 | Frontend bundle bloat and cold-start drift | M | M | Route-level code splitting; bundle-size budget in CI; measured first-paint budget |
 
 ---
 
@@ -2139,8 +1854,7 @@ is load-bearing for the rest.
 
 ### Product and platform
 
-1. **Engine list**: Stockfish, Berserk, Ethereal, RubiChess, Igel preconfigured;
-   Lc0 first-class as a neural reference; Maia optional for human-likeness.
+1. **Engine list**: Stockfish, Berserk, Ethereal, RubiChess, Igel preconfigured.
 2. **Tablebases**: generate ≤ 4-man ourselves; probe 5-man via Syzygy if the
    user supplies files.
 3. **Fonts**: Inter + JetBrains Mono bundled (OFL).
@@ -2148,49 +1862,22 @@ is load-bearing for the rest.
 5. **Book play**: available but off by default in analysis.
 6. **PDF page size**: A4 default, Letter selectable.
 7. **Notebook storage**: inside the SQLite store; export to Markdown on demand.
-8. **AppImage vs Flatpak**: AppImage primary; Flatpak optional.
-9. **Labs order**: Dynamics (22) before History/Mathematics (23).
-
-### AI/ML decisions (settled 2026-11-23)
-
-Approved: 11–15, 18. Dropped: 16, 17, 19, 20. Q10 (neural default) remains
-**opt-in through v1.0**. The defaults below are the locked behaviour.
-
-10. **Neural evaluation default**: stays **opt-in** even if a model passes gates,
-    or becomes the default evaluator? *Default: opt-in through v1.0.*
-11. **Difficulty and human-likeness (Maia-style)**: **approved** — opt-in, clearly
-    labelled, calibrated; coaching and puzzle calibration read from it.
-12. **Board-image recognition**: **approved** — paste a diagram/screenshot,
-    manual confirmation always required.
-13. **Player style profiling**: **approved** — corpus-derived axes; every axis
-    shows its evidence.
-14. **Puzzle generation**: **approved** — uniqueness verified by search.
-15. **Repertoire recommendation**: **approved** — explainable via features and
-    statistics, not a black-box ranking.
-16. **Learned opening book**: **dropped for v1.0** — the statistical book plus
-    Polyglot is the whole book feature.
-17. **Coach mode (interactive lessons)**: **dropped for v1.0** — the assistant
-    explains positions; it does not run lessons.
-18. **Blunder-risk prediction**: **approved** for the autopsy, with confidence
-    intervals and explicit error rates.
-19. **Engine-assistance detection**: **not planned** — high false-positive risk
-    and social consequences.
-20. **Personal model on your own games**: **not planned** — privacy and
-    data-volume cost for little gain at typical game counts.
-21. **Consensus weighting**: should neural engines (Lc0) count equally with
-    classical engines in the consensus band, or be reported separately?
-    *Default: reported in a separate `LEARNED` band.*
+8. **Packaging**: Python wheel with bundled static frontend as the primary
+   artifact; Docker optional; distro packages generated from the wheel.
+9. **Labs order**: Dynamics (19) before History/Mathematics (20).
+10. **Browser support**: current Chromium and Firefox; Safari untested but not
+    deliberately broken.
 
 ---
 
 ## 19. Immediate Next Actions (first commits)
 
 1. `chore: safe.directory, .gitattributes, initial commit of planning docs`
-2. `chore: scaffold uv project (src layout, pyproject, lock)`
+2. `chore: scaffold uv project (src layout, pyproject, lock) + Vite/React web workspace`
 3. `feat: setup.sh bootstrap — diagnose, install, verify, print launch command`
-4. `chore: ruff/mypy/pytest/pre-commit configuration`
-5. `chore: ubuntu CI with NUMBA_DISABLE_JIT, shellcheck, and import-graph guards`
-6. `docs: ADR-0001..0005, 0017, 0018` (trust ladder, model governance, themes)
+4. `chore: ruff/mypy/pytest/pre-commit + tsc/eslint/prettier configuration`
+5. `chore: ubuntu CI with NUMBA_DISABLE_JIT, shellcheck, npm build and import-graph guards`
+6. `docs: ADR-0001..0005, 0008, 0016` (trust labels, browser UI, visual QA)
 7. `feat(core): squares, bit helpers, attack tables`
 8. `feat(core): pieces and packed moves`
 9. `feat(core): Position snapshot + mailbox`
@@ -2228,10 +1915,11 @@ Approved: 11–15, 18. Dropped: 16, 17, 19, 20. Q10 (neural default) remains
 ### 20.3 New panel
 
 - [ ] Built on `AnalysisPanel`; declares id/title/min size/default area
-- [ ] Uses `services/` only; works with `modules=()` where possible
+- [ ] Uses `services/` only through the typed API client; works with an empty
+      module set where possible
 - [ ] Busy / empty / error / stale states
 - [ ] Keyboard reachable, accessible names, tab order
-- [ ] pytest-qt smoke + one interaction test
+- [ ] Vitest unit test + Playwright interaction smoke test
 - [ ] Screenshot goldens (canonical themes, 1x + 2x) + representative shot for all 20
 - [ ] Present in relevant presets without layout breakage
 
@@ -2244,21 +1932,9 @@ Approved: 11–15, 18. Dropped: 16, 17, 19, 20. Q10 (neural default) remains
 - [ ] License + source link shown in UI
 - [ ] No binary committed
 
-### 20.5 New model
+### 20.5 New theme
 
-- [ ] `ModelSpec` entry: id, version, sha256, size, architecture, license
-- [ ] Model card in `docs/models/` with training data provenance and gate report
-- [ ] `GateReport` passes the active parity profile (Elo, calibration, latency,
-      ablation, CPU/GPU agreement)
-- [ ] Determinism envelope declared; `Proof` mode compatibility stated
-- [ ] Golden inference fixtures with documented tolerances
-- [ ] Missing/corrupt artifact → visible warning + classical fallback
-- [ ] Neural results labelled `LEARNED` in UI, reports, and exports
-- [ ] No artifact committed to git; download is explicit and checksum-verified
-
-### 20.6 New theme
-
-- [ ] Pack TOML with metadata (name, id, variant, license, author, `based_on`)
+- [ ] Pack JSON with metadata (name, id, variant, license, author, `based_on`)
 - [ ] Token completeness + contrast + semantic-distinctness tests pass
 - [ ] Colourblind simulation passes for accents and chart sequence
 - [ ] Preview tile added to the theme browser
@@ -2266,16 +1942,15 @@ Approved: 11–15, 18. Dropped: 16, 17, 19, 20. Q10 (neural default) remains
 - [ ] Print/PDF palette mapping verified
 - [ ] Focus ring and disabled states legible in that theme
 
-### 20.7 Release
+### 20.6 Release
 
 - [ ] All phase gates for the milestone pass
 - [ ] Budgets met; `baseline.json` updated
 - [ ] Per-directory coverage gates met
-- [ ] `metrics.md`, `search.md`, `models.md`, ADRs, changelog current
+- [ ] `metrics.md`, `search.md`, ADRs, changelog current
 - [ ] Every theme validated; golden matrix updated for affected themes
-- [ ] No unapproved perception lab in the tree; no model without a gate report
-- [ ] AppImage built, smoke-tested on X11 and Wayland
+- [ ] Wheel built, installed into a clean environment, and smoke-tested in
+      Chromium and Firefox
 - [ ] Scripted session: open → analyze → what-if → labs → export PDF
-- [ ] Same session with `ml.enabled=false` (classical mode must be complete)
 - [ ] `chess-obs doctor` clean
 - [ ] No open P1/P2; known limitations documented

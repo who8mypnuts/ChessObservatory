@@ -6,14 +6,10 @@
 #
 #     ./setup.sh                 # set up, verify, print the start command
 #     ./setup.sh --check         # diagnose only, change nothing
-#     ./setup.sh --with-ml       # also install ML inference (onnxruntime)
-#     ./setup.sh --with-train    # also install training (torch)
-#     ./setup.sh --with-gpu      # also install GPU providers
-#     ./setup.sh --with-ann      # also install the ANN index (faiss-cpu)
-#     ./setup.sh --run           # set up, then launch the workspace
+#     ./setup.sh --run           # set up, then launch the local server
 #
 # Design rules:
-#   * Linux only (the project targets X11 + Wayland).
+#   * Linux first (the project ships a local web app: Python backend + browser UI).
 #   * Never uses sudo, never edits system files, never deletes user data.
 #   * Idempotent: safe to run as many times as you like.
 #   * Every failure names the problem and the exact command that fixes it.
@@ -30,15 +26,13 @@ cd "$SCRIPT_DIR"
 
 MIN_PY_MAJOR=3
 MIN_PY_MINOR=14
+MIN_NODE_MAJOR=22
 UV_INSTALL_URL="https://astral.sh/uv/install.sh"
+DEFAULT_URL="http://127.0.0.1:8765"
 
 CHECK_ONLY=0
 ASSUME_YES=0
 RUN_AFTER=0
-EXTRA_ML=0
-EXTRA_TRAIN=0
-EXTRA_GPU=0
-EXTRA_ANN=0
 FAILURES=0
 WARNINGS=0
 
@@ -81,29 +75,19 @@ Usage: ./setup.sh [options]
 
 Options:
   --check           Diagnose only; install nothing, change nothing.
-  --with-ml         Install the [ml] extra (onnxruntime inference).
-  --with-train      Install the [train] extra (torch, training only).
-  --with-gpu        Install the [gpu] extra (CUDA/ROCm providers).
-  --with-ann        Install the [ann] extra (faiss-cpu similarity index).
-  --all             Install every optional extra above.
-  --run             Launch the workspace after a successful setup.
+  --run             Launch the local server after a successful setup.
   -y, --yes         Assume "yes" for interactive prompts.
   -h, --help        Show this help and exit.
 
-The script checks: Linux, Python >= 3.14, uv, Qt/X11 system libraries,
-optional GPU, display server, project files, and the installed packages.
-It prints the exact command to start the program when it finishes.
+The script checks: Linux, Python >= 3.14, uv, Node.js >= 22, npm, project
+files, the Python environment, and the frontend build. It prints the exact
+command and URL for the workspace when it finishes.
 EOF
 }
 
 while (($#)); do
     case "$1" in
         --check)        CHECK_ONLY=1 ;;
-        --with-ml)      EXTRA_ML=1 ;;
-        --with-train)   EXTRA_TRAIN=1 ;;
-        --with-gpu)     EXTRA_GPU=1 ;;
-        --with-ann)     EXTRA_ANN=1 ;;
-        --all)          EXTRA_ML=1; EXTRA_TRAIN=1; EXTRA_GPU=1; EXTRA_ANN=1 ;;
         --run)          RUN_AFTER=1 ;;
         -y|--yes)       ASSUME_YES=1 ;;
         -h|--help)      usage; exit 0 ;;
@@ -135,8 +119,8 @@ ask() {
 # ---------------------------------------------------------------------------
 step "Operating system"
 if [[ "$(uname -s)" != "Linux" ]]; then
-    fail "This project targets Linux only (found: $(uname -s))."
-    hint "Windows and macOS are intentionally unsupported (see the plan, D9)."
+    fail "This project targets Linux first (found: $(uname -s))."
+    hint "The browser UI itself is portable; Linux is the supported host (plan D9)."
     exit 1
 fi
 
@@ -207,88 +191,33 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Qt / X11 / Wayland system libraries
+# 4. Node.js and npm (frontend toolchain)
 # ---------------------------------------------------------------------------
-step "Qt runtime libraries"
-# library -> Debian/Ubuntu package -> Fedora -> Arch
-SYSTEM_LIBS=(
-    "libGL.so.1:libgl1:mesa-libGL:mesa"
-    "libEGL.so.1:libegl1:mesa-libEGL:mesa"
-    "libxkbcommon.so.0:libxkbcommon0:libxkbcommon:libxkbcommon"
-    "libxcb-cursor.so.0:libxcb-cursor0:xcb-util-cursor:libxcb-cursor"
-    "libfontconfig.so.1:fontconfig:fontconfig:fontconfig"
-    "libfreetype.so.6:libfreetype6:freetype:freetype2"
-    "libdbus-1.so.3:libdbus-1-3:dbus-libs:dbus"
-)
-
-# Read the loader cache once. Do not pipe into `grep -q`: with pipefail, grep
-# exits early, ldconfig gets SIGPIPE, and every library looks missing.
-LD_CACHE=$(ldconfig -p 2>/dev/null || true)
-
-have_lib() {
-    grep -Fq -- "$1" <<<"$LD_CACHE"
-}
-
-missing_debian=(); missing_fedora=(); missing_arch=()
-for entry in "${SYSTEM_LIBS[@]}"; do
-    IFS=':' read -r lib debian fedora arch <<<"$entry"
-    if have_lib "$lib"; then
-        :
+step "Node.js ${MIN_NODE_MAJOR}+ and npm"
+if command -v node >/dev/null 2>&1; then
+    NODE_VERSION=$(node -v 2>/dev/null | sed 's/^v//')
+    NODE_MAJOR=${NODE_VERSION%%.*}
+    if [[ "$NODE_MAJOR" =~ ^[0-9]+$ ]] && ((NODE_MAJOR >= MIN_NODE_MAJOR)); then
+        ok "Found Node.js v${NODE_VERSION}"
     else
-        missing_debian+=("$debian")
-        missing_fedora+=("$fedora")
-        missing_arch+=("$arch")
+        fail "Node.js v${NODE_VERSION:-?} is too old (need >= ${MIN_NODE_MAJOR})."
+        hint "Use your distro packages, or install Node ${MIN_NODE_MAJOR} LTS from https://nodejs.org/"
     fi
-done
-
-if ((${#missing_debian[@]} == 0)); then
-    ok "All Qt runtime libraries present"
 else
-    missing_debian_str="${missing_debian[*]}"; missing_debian_str="${missing_debian_str//$'\n'/ }"
-    missing_fedora_str="${missing_fedora[*]}"; missing_fedora_str="${missing_fedora_str//$'\n'/ }"
-    missing_arch_str="${missing_arch[*]}"; missing_arch_str="${missing_arch_str//$'\n'/ }"
-    fail "Missing ${#missing_debian[@]} Qt runtime librar(y/ies): ${missing_debian_str}"
-    hint "These are system packages; installing them needs sudo (not done here)."
-    case "$DISTRO_ID $DISTRO_LIKE" in
-        *debian*|*ubuntu*)  hint "sudo apt install ${missing_debian_str}" ;;
-        *fedora*|*rhel*)    hint "sudo dnf install ${missing_fedora_str}" ;;
-        *arch*|*manjaro*)   hint "sudo pacman -S ${missing_arch_str}" ;;
-        *)                  hint "Install the equivalents of: ${missing_debian_str}" ;;
-    esac
+    fail "Node.js is not installed (need >= ${MIN_NODE_MAJOR} LTS)."
+    hint "Ubuntu/Debian: sudo apt install nodejs npm"
+    hint "Or install Node ${MIN_NODE_MAJOR} LTS from https://nodejs.org/"
 fi
 
-# ---------------------------------------------------------------------------
-# 5. Display server
-# ---------------------------------------------------------------------------
-step "Display server"
-if [[ -n "${WAYLAND_DISPLAY:-}" ]]; then
-    ok "Wayland (${WAYLAND_DISPLAY})"
-elif [[ -n "${DISPLAY:-}" ]]; then
-    ok "X11 (${DISPLAY})"
+if command -v npm >/dev/null 2>&1; then
+    ok "Found npm $(npm --version 2>/dev/null)"
 else
-    warn "No DISPLAY or WAYLAND_DISPLAY set (headless session?)."
-    hint "The GUI needs a graphical session; CLI commands work headless."
+    fail "npm is not installed (it normally ships with Node.js)."
+    hint "Install npm with your Node.js distribution and re-run."
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Optional GPU
-# ---------------------------------------------------------------------------
-step "Optional GPU (informational)"
-GPU_FOUND=0
-if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-    ok "NVIDIA GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1)"
-    GPU_FOUND=1
-fi
-if [[ -r /sys/module/amdgpu/version ]] || command -v rocminfo >/dev/null 2>&1; then
-    ok "AMD GPU (ROCm stack detected)"
-    GPU_FOUND=1
-fi
-if ((GPU_FOUND == 0)); then
-    say "  ${C_DIM}No GPU detected. CPU inference is the default and is fully supported.${C_RESET}"
-fi
-
-# ---------------------------------------------------------------------------
-# 7. Project files
+# 5. Project files
 # ---------------------------------------------------------------------------
 step "Project files"
 if [[ ! -f pyproject.toml ]]; then
@@ -305,35 +234,59 @@ else
     warn "uv.lock missing; it will be generated on first sync."
 fi
 
-# PySide6 and numpy are the runtime baseline; check whether the project
-# actually declares them, so an early skeleton does not fail verification.
-DECLARES_QT=0
-if grep -qiE 'pyside6|pyside' pyproject.toml; then DECLARES_QT=1; fi
+FRONTEND_DIR=""
+HAS_FRONTEND=0
+if [[ -f package.json ]]; then
+    FRONTEND_DIR="."
+elif [[ -f web/package.json ]]; then
+    FRONTEND_DIR="web"
+fi
+
+if (( ${#FRONTEND_DIR} > 0 )); then
+    HAS_FRONTEND=1
+    ok "package.json found (${FRONTEND_DIR})"
+    if [[ -f "${FRONTEND_DIR}/package-lock.json" ]]; then
+        ok "package-lock.json found (dependencies pinned)"
+    else
+        warn "package-lock.json missing; it will be generated on first install."
+    fi
+elif [[ -d web ]]; then
+    warn "web/ exists but has no package.json yet (expected during Phase 0)."
+else
+    warn "No frontend workspace yet (expected before Phase 0 finishes)."
+fi
 
 # ---------------------------------------------------------------------------
-# 8. Install
+# 6. Install
 # ---------------------------------------------------------------------------
 if ((CHECK_ONLY)); then
     step "Install (skipped: --check)"
 else
-    step "Installing dependencies with uv sync"
-    SYNC_ARGS=(sync)
-    ((EXTRA_ML))    && SYNC_ARGS+=(--extra ml)
-    ((EXTRA_TRAIN)) && SYNC_ARGS+=(--extra train)
-    ((EXTRA_GPU))   && SYNC_ARGS+=(--extra gpu)
-    ((EXTRA_ANN))   && SYNC_ARGS+=(--extra ann)
-
-    if uv "${SYNC_ARGS[@]}"; then
-        ok "Environment ready at ${SCRIPT_DIR}/.venv"
+    step "Installing Python dependencies with uv sync"
+    if uv sync; then
+        ok "Python environment ready at ${SCRIPT_DIR}/.venv"
     else
         fail "uv sync failed."
         hint "Run 'uv sync -v' to see the full resolver output."
         exit 1
     fi
+
+    step "Installing frontend dependencies with npm ci"
+    if ((HAS_FRONTEND)); then
+        if ( cd "$FRONTEND_DIR" && npm ci ); then
+            ok "Frontend dependencies installed"
+        else
+            fail "npm ci failed."
+            hint "Run 'npm install' once to regenerate package-lock.json, then retry."
+            exit 1
+        fi
+    else
+        say "  ${C_DIM}Skipping (no package.json yet).${C_RESET}"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
-# 9. Verify
+# 7. Verify
 # ---------------------------------------------------------------------------
 step "Verifying the installation"
 verify_python() {
@@ -348,34 +301,28 @@ if ((CHECK_ONLY)); then
 else
     if verify_python; then ok "Interpreter works"; else fail "Interpreter cannot run through uv"; fi
 
-    if ((DECLARES_QT)); then
-        if uv run python -c "import PySide6; print(f'  PySide6 {PySide6.__version__}')" 2>/dev/null; then
-            ok "PySide6 imports"
-        else
-            fail "PySide6 is declared but not importable."
-            hint "Try: uv sync --reinstall"
-        fi
-    else
-        warn "PySide6 is not declared in pyproject.toml yet (expected before Phase 0 finishes)."
-    fi
-
     if uv run python -c "import numpy; print(f'  numpy   {numpy.__version__}')" 2>/dev/null; then
         ok "numpy imports"
     else
         warn "numpy is not importable yet."
     fi
 
-    if ((EXTRA_ML)); then
-        if uv run python -c "import onnxruntime; print(f'  onnxruntime {onnxruntime.__version__}')" 2>/dev/null; then
-            ok "onnxruntime imports"
+    if ((HAS_FRONTEND)); then
+        if ( cd "$FRONTEND_DIR" && npx tsc --noEmit ) >/dev/null 2>&1; then
+            ok "TypeScript typecheck passes"
         else
-            fail "The [ml] extra did not install onnxruntime."
+            warn "TypeScript typecheck failed or is not configured yet."
+        fi
+        if ( cd "$FRONTEND_DIR" && npm run build ) >/dev/null 2>&1; then
+            ok "Frontend build succeeds"
+        else
+            warn "Frontend build failed or is not configured yet."
         fi
     fi
 fi
 
 # ---------------------------------------------------------------------------
-# 10. Application self-check (best effort until the CLI exists)
+# 8. Application self-check (best effort until the CLI exists)
 # ---------------------------------------------------------------------------
 step "Application self-check"
 if ((CHECK_ONLY)); then
@@ -385,14 +332,26 @@ elif uv run chess-obs doctor >/dev/null 2>&1; then
     ok "doctor passed"
 elif uv run python -c "import chess_observatory" >/dev/null 2>&1; then
     warn "Package imports, but 'chess-obs doctor' is not available yet."
-    hint "Expected until Phase 0 step 11 lands."
+    hint "Expected until the CLI skeleton lands."
 else
     warn "The package is not importable yet."
     hint "Expected before the core scaffolding lands; re-run ./setup.sh afterwards."
 fi
 
 # ---------------------------------------------------------------------------
-# 11. Summary and start command
+# 9. Browser note (PDF export uses a headless Chromium-family browser)
+# ---------------------------------------------------------------------------
+step "Browser"
+if command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 \
+    || command -v google-chrome >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1; then
+    ok "Chromium-family browser found (PDF export available)"
+else
+    warn "No Chromium-family browser found."
+    hint "The workspace needs a current Chromium or Firefox to open; PDF export needs Chromium."
+fi
+
+# ---------------------------------------------------------------------------
+# 10. Summary and start command
 # ---------------------------------------------------------------------------
 step "Summary"
 if ((FAILURES > 0)); then
@@ -405,7 +364,9 @@ printf '  %sEnvironment OK%s with %d warning(s).\n' "$C_GREEN" "$C_RESET" "$WARN
 say ""
 say "${C_BOLD}Start Chess Observatory${C_RESET}"
 say ""
-say "    ${C_CYAN}uv run chess-obs ui${C_RESET}"
+say "    ${C_CYAN}uv run chess-obs serve${C_RESET}"
+say ""
+say "  Then open ${C_CYAN}${DEFAULT_URL}${C_RESET} in Chromium or Firefox."
 say ""
 say "  Or, to set up and launch in one step next time:"
 say "    ${C_DIM}./setup.sh --run${C_RESET}"
@@ -416,18 +377,18 @@ say "    uv run chess-obs doctor                     # verify install, engines, 
 say "    uv run chess-obs perft 5                    # move-generation self-test"
 say "    uv run chess-obs analyze --fen \"<FEN>\"      # analysis report (text/JSON/Markdown)"
 say "    uv run chess-obs engines list               # reference engines found on PATH"
-say "    uv run --extra ml chess-obs models list     # ML models (optional)"
+say "    npm --prefix web run dev                    # frontend dev server (Vite)"
 say ""
 say "${C_BOLD}First run${C_RESET}"
 say ""
 say "  · The workspace opens with the 'Research' preset; switch layouts in View ▸ Layouts."
 say "  · Change the look in View ▸ Theme (20 themes) and View ▸ Board palette."
-say "  · Everything works with ML disabled; enable it in Settings ▸ Machine Learning."
+say "  · The server binds 127.0.0.1; it is a local tool, not a hosted service."
 say ""
 say "  Docs: docs/user/  ·  Troubleshooting: uv run chess-obs doctor"
 say ""
 
 if ((RUN_AFTER)); then
     step "Launching"
-    exec uv run chess-obs ui
+    exec uv run chess-obs serve
 fi
